@@ -1,5 +1,7 @@
 package com.menure.app.ui.screen.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -54,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,6 +94,8 @@ fun SettingsScreen(
     val storageStats by settingsViewModel.storageStats.collectAsStateWithLifecycle()
     val pingStatus by settingsViewModel.pingStatus.collectAsStateWithLifecycle()
     val pingCooldownSeconds by settingsViewModel.pingCooldownSeconds.collectAsStateWithLifecycle()
+    val updateStatus by settingsViewModel.updateStatus.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     var showEqSheet by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
@@ -499,6 +505,62 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            SettingsDivider()
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = updateStatus !is UpdateStatus.Checking) {
+                        settingsViewModel.checkForUpdates()
+                    }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.SystemUpdate,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Vérifier les mises à jour",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    val updateSubtitle = when (val st = updateStatus) {
+                        UpdateStatus.Idle -> "GitHub Releases • Version actuelle v${BuildConfig.VERSION_NAME}"
+                        UpdateStatus.Checking -> "Recherche d'une nouvelle version…"
+                        is UpdateStatus.UpToDate -> "Application à jour (v${st.currentVersion})"
+                        is UpdateStatus.Available -> "Version ${st.release.tagName} disponible"
+                        is UpdateStatus.Error -> "Erreur : ${st.message}"
+                    }
+                    Text(
+                        text = updateSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (updateStatus is UpdateStatus.Available || updateStatus is UpdateStatus.UpToDate) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                if (updateStatus is UpdateStatus.Checking) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -583,6 +645,66 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(onClick = { showLogoutDialog = false }) {
                     Text("Annuler", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
+
+    val availableUpdate = updateStatus as? UpdateStatus.Available
+    if (availableUpdate != null) {
+        val release = availableUpdate.release
+        val sizeSuffix = release.apkSizeBytes?.let { " (${formatBytes(it)})" }.orEmpty()
+        AlertDialog(
+            onDismissRequest = settingsViewModel::dismissUpdateDialog,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(8.dp),
+            title = {
+                Text(
+                    text = "Mise à jour ${release.tagName}",
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Une nouvelle version de Ménure est disponible$sizeSuffix.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    if (release.notes.isNotBlank()) {
+                        Text(
+                            text = release.notes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 8,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val targetUrl = release.apkDownloadUrl ?: release.releasePageUrl
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                },
+                            )
+                        }
+                        settingsViewModel.dismissUpdateDialog()
+                    },
+                ) {
+                    Text(
+                        text = if (release.apkDownloadUrl != null) "Télécharger l'APK" else "Ouvrir GitHub",
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = settingsViewModel::dismissUpdateDialog) {
+                    Text("Plus tard", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
         )

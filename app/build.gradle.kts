@@ -18,8 +18,12 @@ android {
         applicationId = "com.menure.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull()
+            ?: System.getenv("VERSION_CODE")?.toIntOrNull()
+            ?: 1
+        versionName = (project.findProperty("versionName") as? String)?.removePrefix("v")
+            ?: System.getenv("VERSION_NAME")?.removePrefix("v")
+            ?: "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -7,6 +7,9 @@ import androidx.lifecycle.viewModelScope
 import coil3.SingletonImageLoader
 import com.menure.app.data.preferences.AudioPreferencesDataStore
 import com.menure.app.data.preferences.StreamQuality
+import com.menure.app.data.remote.AppReleaseInfo
+import com.menure.app.data.remote.AppUpdateCheckResult
+import com.menure.app.data.remote.AppUpdateChecker
 import com.menure.app.data.remote.api.SubsonicApi
 import com.menure.app.player.AudioStreamCache
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -37,12 +40,21 @@ sealed interface PingStatus {
     data class Error(val message: String) : PingStatus
 }
 
+sealed interface UpdateStatus {
+    data object Idle : UpdateStatus
+    data object Checking : UpdateStatus
+    data class UpToDate(val currentVersion: String) : UpdateStatus
+    data class Available(val release: AppReleaseInfo) : UpdateStatus
+    data class Error(val message: String) : UpdateStatus
+}
+
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val audioPreferences: AudioPreferencesDataStore,
     private val audioStreamCache: AudioStreamCache,
     private val subsonicApi: SubsonicApi,
+    private val appUpdateChecker: AppUpdateChecker,
 ) : ViewModel() {
 
     val wifiQuality: StateFlow<StreamQuality> = audioPreferences.wifiQualityFlow
@@ -62,6 +74,9 @@ class SettingsViewModel @Inject constructor(
 
     private val _pingCooldownSeconds = MutableStateFlow(0)
     val pingCooldownSeconds: StateFlow<Int> = _pingCooldownSeconds.asStateFlow()
+
+    private val _updateStatus = MutableStateFlow<UpdateStatus>(UpdateStatus.Idle)
+    val updateStatus: StateFlow<UpdateStatus> = _updateStatus.asStateFlow()
 
     init {
         refreshStorageStats()
@@ -104,6 +119,24 @@ class SettingsViewModel @Inject constructor(
                 delay(1_000L)
             }
             _pingCooldownSeconds.value = 0
+        }
+    }
+
+    fun checkForUpdates() {
+        if (_updateStatus.value is UpdateStatus.Checking) return
+        viewModelScope.launch {
+            _updateStatus.value = UpdateStatus.Checking
+            _updateStatus.value = when (val res = appUpdateChecker.checkForUpdates()) {
+                is AppUpdateCheckResult.UpToDate -> UpdateStatus.UpToDate(res.currentVersion)
+                is AppUpdateCheckResult.UpdateAvailable -> UpdateStatus.Available(res.release)
+                is AppUpdateCheckResult.Error -> UpdateStatus.Error(res.message)
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        if (_updateStatus.value is UpdateStatus.Available) {
+            _updateStatus.value = UpdateStatus.Idle
         }
     }
 
