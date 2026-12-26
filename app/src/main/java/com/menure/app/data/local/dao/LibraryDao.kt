@@ -167,6 +167,9 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks WHERE albumId = :albumId ORDER BY discNumber ASC, trackNumber ASC, title COLLATE NOCASE ASC")
     suspend fun getTracksByAlbum(albumId: String): List<TrackEntity>
 
+    @Query("SELECT * FROM tracks WHERE albumId IN (:albumIds) ORDER BY albumId ASC, discNumber ASC, trackNumber ASC, title COLLATE NOCASE ASC")
+    suspend fun getTracksByAlbumIds(albumIds: List<String>): List<TrackEntity>
+
     @Query(
         """
         SELECT DISTINCT tracks.* FROM tracks

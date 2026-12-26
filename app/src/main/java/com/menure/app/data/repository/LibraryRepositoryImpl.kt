@@ -527,16 +527,22 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getTracksForAlbums(albumIds: List<String>): ResourceResult<List<Track>> = coroutineScope {
-        if (albumIds.isEmpty()) {
+        val uniqueIds = albumIds.distinct()
+        if (uniqueIds.isEmpty()) {
             return@coroutineScope ResourceResult.Success(emptyList())
         }
 
-        val allTracks = albumIds.distinct().map { albumId ->
-            async {
-                val cached = dao.getTracksByAlbum(albumId)
-                if (cached.isNotEmpty()) {
-                    cached.map { it.toDomain() }
-                } else {
+        val cachedByAlbum = uniqueIds
+            .chunked(500)
+            .flatMap { chunk -> dao.getTracksByAlbumIds(chunk) }
+            .groupBy { it.albumId.orEmpty() }
+
+        val missingIds = uniqueIds.filter { cachedByAlbum[it].isNullOrEmpty() }
+        val fetchedByAlbum: Map<String, List<Track>> = if (missingIds.isEmpty()) {
+            emptyMap()
+        } else {
+            missingIds.map { albumId ->
+                async {
                     var fetched: List<Track> = emptyList()
                     executeApiCall(
                         call = { api.getAlbum(albumId) },
@@ -546,14 +552,27 @@ class LibraryRepositoryImpl @Inject constructor(
                             val trackEntities = detail.song.map { it.toEntity() }
                             dao.replaceAlbumDetail(albumEntity, trackEntities)
                             fetched = trackEntities
-                                .sortedWith(compareBy<com.menure.app.data.local.entity.TrackEntity> { it.discNumber }.thenBy { it.trackNumber }.thenBy { it.title.lowercase() })
+                                .sortedWith(
+                                    compareBy<com.menure.app.data.local.entity.TrackEntity> { it.discNumber }
+                                        .thenBy { it.trackNumber }
+                                        .thenBy { it.title.lowercase() },
+                                )
                                 .map { it.toDomain() }
                         },
                     )
-                    fetched
+                    albumId to fetched
                 }
+            }.awaitAll().toMap()
+        }
+
+        val allTracks = uniqueIds.flatMap { albumId ->
+            val cached = cachedByAlbum[albumId]
+            if (!cached.isNullOrEmpty()) {
+                cached.map { it.toDomain() }
+            } else {
+                fetchedByAlbum[albumId].orEmpty()
             }
-        }.awaitAll().flatten()
+        }
 
         ResourceResult.Success(allTracks)
     }

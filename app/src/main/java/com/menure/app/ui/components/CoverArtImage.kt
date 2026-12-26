@@ -79,14 +79,15 @@ fun CoverArtImage(
         }
     }
 
-    val activeRequest = remember(coverArtId, sizePx, deezerFallbackUrl, isError) {
+    val bucketSize = if (sizePx <= 300) 200 else 600
+    val activeRequest = remember(coverArtId, bucketSize, deezerFallbackUrl, isError) {
         when {
             !coverArtId.isNullOrBlank() && !isError -> {
-                val url = "https://localhost/rest/getCoverArt.view?id=$coverArtId&size=$sizePx"
-                val cacheKey = "cover_${coverArtId}_$sizePx"
+                val url = "https://localhost/rest/getCoverArt.view?id=$coverArtId&size=$bucketSize"
+                val cacheKey = "cover_${coverArtId}_$bucketSize"
                 ImageRequest.Builder(context)
                     .data(url)
-                    .size(sizePx, sizePx)
+                    .size(bucketSize, bucketSize)
                     .memoryCacheKey(cacheKey)
                     .diskCacheKey(cacheKey)
                     .crossfade(200)
@@ -96,7 +97,7 @@ fun CoverArtImage(
             !deezerFallbackUrl.isNullOrBlank() && !deezerFallbackFailed -> {
                 ImageRequest.Builder(context)
                     .data(deezerFallbackUrl)
-                    .size(sizePx, sizePx)
+                    .size(bucketSize, bucketSize)
                     .crossfade(200)
                     .build()
             }

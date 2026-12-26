@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
 import coil3.intercept.Interceptor
+import coil3.request.CachePolicy
 import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
@@ -54,12 +55,15 @@ class NavidromePlaceholderInterceptor @Inject constructor() : Interceptor {
             }
         }
 
-        val softwareRequest = chain.request.newBuilder()
+        val probeRequest = chain.request.newBuilder()
+            .size(PROBE_SIZE_PX, PROBE_SIZE_PX)
             .allowHardware(false)
+            .memoryCacheKey(null as String?)
+            .memoryCachePolicy(CachePolicy.DISABLED)
             .build()
-        val result = chain.withRequest(softwareRequest).proceed()
-        if (result is SuccessResult) {
-            val bitmap = runCatching { result.image.toBitmap() }.getOrNull()
+        val probeResult = chain.withRequest(probeRequest).proceed()
+        if (probeResult is SuccessResult) {
+            val bitmap = runCatching { probeResult.image.toBitmap() }.getOrNull()
             val isBlueVinyl = bitmap != null && isNavidromeBlueVinyl(bitmap)
             if (coverId != null) {
                 synchronized(verifiedCovers) {
@@ -73,8 +77,9 @@ class NavidromePlaceholderInterceptor @Inject constructor() : Interceptor {
                     throwable = IOException("Navidrome default blue vinyl placeholder rejected"),
                 )
             }
+            return chain.proceed()
         }
-        return result
+        return probeResult
     }
 
     private fun isNavidromeBlueVinyl(bitmap: Bitmap): Boolean {
@@ -126,5 +131,6 @@ class NavidromePlaceholderInterceptor @Inject constructor() : Interceptor {
 
     private companion object {
         const val MAX_VERIFIED_COVERS = 1000
+        const val PROBE_SIZE_PX = 64
     }
 }

@@ -50,6 +50,10 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        localeFilters += listOf("fr", "en")
+    }
+
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }

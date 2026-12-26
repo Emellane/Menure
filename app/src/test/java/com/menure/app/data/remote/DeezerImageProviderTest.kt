@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -50,7 +51,7 @@ class DeezerImageProviderTest {
 
     @Test
     fun `transient server error is not persisted as negative cache`() = runBlocking {
-        val provider = DeezerImageProvider(context, OkHttpClient()) { 1_000L }
+        val provider = DeezerImageProvider(context, OkHttpClient(), { 1_000L }, persistDebounceMs = 0L)
         server.enqueue(MockResponse().setResponseCode(500))
         server.enqueue(
             MockResponse()
@@ -66,14 +67,14 @@ class DeezerImageProviderTest {
     @Test
     fun `confirmed 200 empty result is persisted until TTL expires and clear removes disk cache`() = runBlocking {
         var clock = 1_000L
-        val first = DeezerImageProvider(context, OkHttpClient()) { clock }
+        val first = DeezerImageProvider(context, OkHttpClient(), { clock }, persistDebounceMs = 0L)
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"data":[]}"""))
 
         assertNull(first.findArtistImageUrl("ArtisteInconnu"))
         assertEquals(1, server.requestCount)
 
         // New instance reads negative cache from disk without hitting network
-        val second = DeezerImageProvider(context, OkHttpClient()) { clock }
+        val second = DeezerImageProvider(context, OkHttpClient(), { clock }, persistDebounceMs = 0L)
         assertNull(second.findArtistImageUrl("ArtisteInconnu"))
         assertEquals(1, server.requestCount)
 
@@ -88,6 +89,21 @@ class DeezerImageProviderTest {
         assertEquals(2, server.requestCount)
 
         second.clear()
+        assertFalse(File(tempDir, DeezerImageProvider.CACHE_FILE_NAME).exists())
+    }
+
+    @Test
+    fun `debounced clear cancels pending disk write`() = runBlocking {
+        val provider = DeezerImageProvider(context, OkHttpClient(), { 1_000L }, persistDebounceMs = 200L)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"data":[{"name":"Booba","picture_xl":"https://cdn.example/booba.jpg"}]}"""),
+        )
+
+        assertEquals("https://cdn.example/booba.jpg", provider.findArtistImageUrl("Booba"))
+        provider.clear()
+        delay(300L)
         assertFalse(File(tempDir, DeezerImageProvider.CACHE_FILE_NAME).exists())
     }
 }

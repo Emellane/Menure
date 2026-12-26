@@ -2,7 +2,12 @@ package com.menure.app.data.remote
 
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -12,6 +17,7 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.text.Normalizer
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -20,6 +26,7 @@ class DeezerImageProvider(
     private val context: Context,
     private val okHttpClient: OkHttpClient,
     private val nowMs: () -> Long = { System.currentTimeMillis() },
+    private val persistDebounceMs: Long = DEFAULT_PERSIST_DEBOUNCE_MS,
 ) {
     private data class CacheEntry(
         val url: String,
@@ -43,6 +50,10 @@ class DeezerImageProvider(
 
     private val cacheLock = Any()
     private val persistMutex = Mutex()
+    private val persistJobLock = Any()
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var persistJob: Job? = null
+    private val generation = AtomicLong(0L)
     private val cacheFile by lazy { File(context.cacheDir, CACHE_FILE_NAME) }
     private val cacheTempFile by lazy { File(context.cacheDir, "$CACHE_FILE_NAME.tmp") }
 
@@ -53,7 +64,7 @@ class DeezerImageProvider(
     constructor(
         @ApplicationContext context: Context,
         okHttpClient: OkHttpClient,
-    ) : this(context, okHttpClient, { System.currentTimeMillis() })
+    ) : this(context, okHttpClient, { System.currentTimeMillis() }, DEFAULT_PERSIST_DEBOUNCE_MS)
 
     private fun ensureDiskLoaded() {
         if (diskLoaded) return
@@ -110,19 +121,38 @@ class DeezerImageProvider(
         }
     }
 
-    private suspend fun putAndPersist(map: LinkedHashMap<String, CacheEntry>, key: String, url: String) {
-        synchronized(cacheLock) {
+    private suspend fun putAndPersist(
+        map: LinkedHashMap<String, CacheEntry>,
+        key: String,
+        url: String,
+        expectedGen: Long,
+    ) {
+        val inserted = synchronized(cacheLock) {
+            if (generation.get() != expectedGen) return@synchronized false
             map[key] = CacheEntry(url = url, updatedAtMs = nowMs())
+            true
         }
-        persistDiskCache()
+        if (!inserted) return
+        if (persistDebounceMs <= 0L) {
+            persistDiskCache(expectedGen)
+        } else {
+            synchronized(persistJobLock) {
+                persistJob?.cancel()
+                persistJob = persistScope.launch {
+                    delay(persistDebounceMs)
+                    persistDiskCache(expectedGen)
+                }
+            }
+        }
     }
 
-    private suspend fun persistDiskCache() = persistMutex.withLock {
+    private suspend fun persistDiskCache(expectedGen: Long) = persistMutex.withLock {
         withContext(Dispatchers.IO) {
             runCatching {
                 val artistsJson = JSONObject()
                 val albumsJson = JSONObject()
                 synchronized(cacheLock) {
+                    if (generation.get() != expectedGen) return@withContext
                     artistImageCache.forEach { (k, v) ->
                         artistsJson.put(k, JSONObject().put("u", v.url).put("t", v.updatedAtMs))
                     }
@@ -133,8 +163,13 @@ class DeezerImageProvider(
                 val root = JSONObject()
                     .put("artists", artistsJson)
                     .put("albums", albumsJson)
+                if (generation.get() != expectedGen) return@withContext
                 cacheFile.parentFile?.mkdirs()
                 cacheTempFile.writeText(root.toString())
+                if (generation.get() != expectedGen) {
+                    cacheTempFile.delete()
+                    return@withContext
+                }
                 if (!cacheTempFile.renameTo(cacheFile)) {
                     cacheFile.writeText(root.toString())
                     cacheTempFile.delete()
@@ -143,15 +178,22 @@ class DeezerImageProvider(
         }
     }
 
-    suspend fun clear() = persistMutex.withLock {
-        withContext(Dispatchers.IO) {
-            synchronized(cacheLock) {
-                artistImageCache.clear()
-                albumCoverCache.clear()
-                diskLoaded = true
+    suspend fun clear() {
+        generation.incrementAndGet()
+        synchronized(persistJobLock) {
+            persistJob?.cancel()
+            persistJob = null
+        }
+        persistMutex.withLock {
+            withContext(Dispatchers.IO) {
+                synchronized(cacheLock) {
+                    artistImageCache.clear()
+                    albumCoverCache.clear()
+                    diskLoaded = true
+                }
+                runCatching { cacheTempFile.delete() }
+                runCatching { cacheFile.delete() }
             }
-            runCatching { cacheTempFile.delete() }
-            runCatching { cacheFile.delete() }
         }
     }
 
@@ -165,18 +207,19 @@ class DeezerImageProvider(
         val (hit, cachedUrl) = getCached(artistImageCache, key)
         if (hit) return cachedUrl
 
+        val requestGen = generation.get()
         val result = withContext(Dispatchers.IO) {
             fetchArtistImage(cleaned)
         }
 
         return when (result) {
             is LookupResult.Found -> {
-                putAndPersist(artistImageCache, key, result.url)
+                putAndPersist(artistImageCache, key, result.url, requestGen)
                 result.url
             }
 
             LookupResult.NotFound -> {
-                putAndPersist(artistImageCache, key, "")
+                putAndPersist(artistImageCache, key, "", requestGen)
                 null
             }
 
@@ -197,6 +240,7 @@ class DeezerImageProvider(
         val (hit, cachedUrl) = getCached(albumCoverCache, cacheKey)
         if (hit) return cachedUrl
 
+        val requestGen = generation.get()
         val query = if (cleanArtist != null) "$cleanArtist $cleanTitle" else cleanTitle
         val result = withContext(Dispatchers.IO) {
             fetchAlbumCover(query, cleanTitle, cleanArtist)
@@ -204,12 +248,12 @@ class DeezerImageProvider(
 
         return when (result) {
             is LookupResult.Found -> {
-                putAndPersist(albumCoverCache, cacheKey, result.url)
+                putAndPersist(albumCoverCache, cacheKey, result.url, requestGen)
                 result.url
             }
 
             LookupResult.NotFound -> {
-                putAndPersist(albumCoverCache, cacheKey, "")
+                putAndPersist(albumCoverCache, cacheKey, "", requestGen)
                 null
             }
 
@@ -364,6 +408,7 @@ class DeezerImageProvider(
     internal companion object {
         const val CACHE_FILE_NAME = "deezer_image_cache.json"
         const val MAX_DISK_ENTRIES = 500
+        const val DEFAULT_PERSIST_DEBOUNCE_MS = 500L
         const val NEGATIVE_TTL_MS = 7L * 24 * 60 * 60 * 1000 // 7 days
         const val POSITIVE_TTL_MS = 30L * 24 * 60 * 60 * 1000 // 30 days
         internal var API_BASE_URL = "https://api.deezer.com"
