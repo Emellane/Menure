@@ -562,14 +562,6 @@ class PlaybackController @Inject constructor(
         }
     }
 
-    fun setCastVolume(volume: Float) {
-        castManager.setVolume(volume)
-    }
-
-    fun toggleCastMute() {
-        castManager.toggleMute()
-    }
-
     fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.5f, 2.0f)
         _playbackState.update { it.copy(playbackSpeed = clamped) }

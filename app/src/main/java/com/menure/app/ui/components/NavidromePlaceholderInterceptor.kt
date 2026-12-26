@@ -10,18 +10,48 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
 import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlin.math.abs
 
 /**
  * Rejects Navidrome's built-in blue vinyl placeholder returned with HTTP 200 by getCoverArt.view,
  * allowing CoverArtImage to fall back cleanly to Deezer or Ménure's monochrome placeholder.
+ * Caches per coverArtId so verified covers keep full Hardware Bitmap acceleration.
  */
-class NavidromePlaceholderInterceptor : Interceptor {
+@Singleton
+class NavidromePlaceholderInterceptor @Inject constructor() : Interceptor {
+
+    private val verifiedCovers = object : LinkedHashMap<String, Boolean>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
+            size > MAX_VERIFIED_COVERS
+    }
+    private val idRegex = Regex("[?&]id=([^&]+)")
+
+    fun clear() {
+        synchronized(verifiedCovers) {
+            verifiedCovers.clear()
+        }
+    }
 
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
         val url = chain.request.data?.toString().orEmpty()
         if (!url.contains("getCoverArt.view", ignoreCase = true)) {
             return chain.proceed()
+        }
+
+        val coverId = idRegex.find(url)?.groupValues?.getOrNull(1)
+        if (coverId != null) {
+            val cached = synchronized(verifiedCovers) { verifiedCovers[coverId] }
+            when (cached) {
+                true -> return chain.proceed()
+                false -> return ErrorResult(
+                    image = null,
+                    request = chain.request,
+                    throwable = IOException("Navidrome default blue vinyl placeholder rejected (cached)"),
+                )
+                null -> Unit
+            }
         }
 
         val softwareRequest = chain.request.newBuilder()
@@ -30,7 +60,13 @@ class NavidromePlaceholderInterceptor : Interceptor {
         val result = chain.withRequest(softwareRequest).proceed()
         if (result is SuccessResult) {
             val bitmap = runCatching { result.image.toBitmap() }.getOrNull()
-            if (bitmap != null && isNavidromeBlueVinyl(bitmap)) {
+            val isBlueVinyl = bitmap != null && isNavidromeBlueVinyl(bitmap)
+            if (coverId != null) {
+                synchronized(verifiedCovers) {
+                    verifiedCovers[coverId] = !isBlueVinyl
+                }
+            }
+            if (isBlueVinyl) {
                 return ErrorResult(
                     image = null,
                     request = chain.request,
@@ -86,5 +122,9 @@ class NavidromePlaceholderInterceptor : Interceptor {
         return corners.all { px ->
             Color.alpha(px) < 40 || abs(Color.red(px) - Color.blue(px)) < 30
         }
+    }
+
+    private companion object {
+        const val MAX_VERIFIED_COVERS = 1000
     }
 }

@@ -43,6 +43,9 @@ class AppUpdateChecker @Inject constructor(
                 if (response.code == 404) {
                     return@runCatching AppUpdateCheckResult.UpToDate(currentVersion)
                 }
+                if (response.code == 429 || (response.code == 403 && response.header("X-RateLimit-Remaining") == "0")) {
+                    return@runCatching AppUpdateCheckResult.Error("Limite GitHub atteinte, réessayez plus tard")
+                }
                 if (!response.isSuccessful) {
                     return@runCatching AppUpdateCheckResult.Error("HTTP ${response.code}")
                 }
@@ -98,7 +101,7 @@ class AppUpdateChecker @Inject constructor(
     }
 
     companion object {
-        private const val LATEST_RELEASE_URL =
+        internal var LATEST_RELEASE_URL =
             "https://api.github.com/repos/Emellane/Menure/releases/latest"
         private const val RELEASES_PAGE_URL =
             "https://github.com/Emellane/Menure/releases"

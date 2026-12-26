@@ -10,8 +10,10 @@ import com.menure.app.data.preferences.StreamQuality
 import com.menure.app.data.remote.AppReleaseInfo
 import com.menure.app.data.remote.AppUpdateCheckResult
 import com.menure.app.data.remote.AppUpdateChecker
+import com.menure.app.data.remote.DeezerImageProvider
 import com.menure.app.data.remote.api.SubsonicApi
 import com.menure.app.player.AudioStreamCache
+import com.menure.app.ui.components.NavidromePlaceholderInterceptor
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +57,8 @@ class SettingsViewModel @Inject constructor(
     private val audioStreamCache: AudioStreamCache,
     private val subsonicApi: SubsonicApi,
     private val appUpdateChecker: AppUpdateChecker,
+    private val deezerImageProvider: DeezerImageProvider,
+    private val placeholderInterceptor: NavidromePlaceholderInterceptor,
 ) : ViewModel() {
 
     val wifiQuality: StateFlow<StreamQuality> = audioPreferences.wifiQualityFlow
@@ -149,6 +153,8 @@ class SettingsViewModel @Inject constructor(
 
     fun clearCoverCache() {
         viewModelScope.launch {
+            deezerImageProvider.clear()
+            placeholderInterceptor.clear()
             withContext(Dispatchers.IO) {
                 runCatching {
                     val loader = SingletonImageLoader.get(context)

@@ -21,18 +21,37 @@ class SubsonicAuthInterceptor(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val originalRequest = chain.request()
-        val credentials = originalRequest.tag(ServerCredentials::class.java)
-            ?: cachedCredentialsProvider()
-            ?: runBlocking { credentialsProvider() }
-            ?: throw IOException("No server credentials configured")
-
-        val baseUrl = credentials.serverUrl.trimEnd('/').toHttpUrlOrNull()
-            ?: throw IOException("Invalid server URL: ${credentials.serverUrl}")
-
         val originalUrl = originalRequest.url
         val isPlaceholderHost = originalUrl.host.equals("localhost", ignoreCase = true)
-        val isTargetServerHost = originalUrl.host.equals(baseUrl.host, ignoreCase = true)
-        if (!isPlaceholderHost && !isTargetServerHost) {
+        val taggedCredentials = originalRequest.tag(ServerCredentials::class.java)
+
+        val credentials = taggedCredentials
+            ?: cachedCredentialsProvider()
+            ?: if (isPlaceholderHost || originalUrl.encodedPath.contains("/rest/")) {
+                runBlocking { credentialsProvider() }
+            } else {
+                null
+            }
+
+        if (credentials == null) {
+            if (isPlaceholderHost) {
+                throw IOException("No server credentials configured")
+            }
+            return chain.proceed(originalRequest)
+        }
+
+        val baseUrl = credentials.serverUrl.trimEnd('/').toHttpUrlOrNull()
+        if (baseUrl == null) {
+            if (isPlaceholderHost) {
+                throw IOException("Invalid server URL: ${credentials.serverUrl}")
+            }
+            return chain.proceed(originalRequest)
+        }
+
+        val isTargetServerOrigin = originalUrl.scheme.equals(baseUrl.scheme, ignoreCase = true) &&
+            originalUrl.host.equals(baseUrl.host, ignoreCase = true) &&
+            originalUrl.port == baseUrl.port
+        if (!isPlaceholderHost && !isTargetServerOrigin) {
             return chain.proceed(originalRequest)
         }
 

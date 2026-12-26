@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -655,16 +657,7 @@ private fun AlbumsGrid(
     }
 
     val gridState = rememberLazyGridState()
-    val shouldLoadMore by remember {
-        derivedStateOf {
-            val total = gridState.layoutInfo.totalItemsCount
-            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total >= 20 && lastVisible >= total - 10
-        }
-    }
-    LaunchedEffect(shouldLoadMore, albums.size) {
-        if (shouldLoadMore) onLoadMore()
-    }
+    InfiniteGridEffect(gridState = gridState, itemCount = albums.size, onLoadMore = onLoadMore)
 
     LazyVerticalGrid(
         state = gridState,
@@ -757,16 +750,7 @@ private fun ArtistsGrid(
     }
 
     val gridState = rememberLazyGridState()
-    val shouldLoadMore by remember {
-        derivedStateOf {
-            val total = gridState.layoutInfo.totalItemsCount
-            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total >= 20 && lastVisible >= total - 10
-        }
-    }
-    LaunchedEffect(shouldLoadMore, artists.size) {
-        if (shouldLoadMore) onLoadMore()
-    }
+    InfiniteGridEffect(gridState = gridState, itemCount = artists.size, onLoadMore = onLoadMore)
 
     LazyVerticalGrid(
         state = gridState,
@@ -878,16 +862,7 @@ private fun TracksList(
     }
 
     val listState = rememberLazyListState()
-    val shouldLoadMore by remember {
-        derivedStateOf {
-            val total = listState.layoutInfo.totalItemsCount
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total >= 20 && lastVisible >= total - 15
-        }
-    }
-    LaunchedEffect(shouldLoadMore, tracks.size) {
-        if (shouldLoadMore) onLoadMore()
-    }
+    InfiniteListEffect(listState = listState, itemCount = tracks.size, onLoadMore = onLoadMore)
 
     LazyColumn(
         state = listState,
@@ -1041,16 +1016,7 @@ private fun PlaylistsList(
     }
 
     val listState = rememberLazyListState()
-    val shouldLoadMore by remember {
-        derivedStateOf {
-            val total = listState.layoutInfo.totalItemsCount
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total >= 20 && lastVisible >= total - 15
-        }
-    }
-    LaunchedEffect(shouldLoadMore, playlists.size) {
-        if (shouldLoadMore) onLoadMore()
-    }
+    InfiniteListEffect(listState = listState, itemCount = playlists.size, onLoadMore = onLoadMore)
 
     LazyColumn(
         state = listState,
@@ -1111,6 +1077,42 @@ private fun PlaylistsList(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun InfiniteGridEffect(
+    gridState: LazyGridState,
+    itemCount: Int,
+    onLoadMore: () -> Unit,
+) {
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val total = gridState.layoutInfo.totalItemsCount
+            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total >= 20 && lastVisible >= total - 10
+        }
+    }
+    LaunchedEffect(shouldLoadMore, itemCount) {
+        if (shouldLoadMore) onLoadMore()
+    }
+}
+
+@Composable
+private fun InfiniteListEffect(
+    listState: LazyListState,
+    itemCount: Int,
+    onLoadMore: () -> Unit,
+) {
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total >= 20 && lastVisible >= total - 15
+        }
+    }
+    LaunchedEffect(shouldLoadMore, itemCount) {
+        if (shouldLoadMore) onLoadMore()
     }
 }
 

@@ -28,7 +28,7 @@ interface SubsonicApi {
     @GET("rest/getAlbumList2.view")
     suspend fun getAlbumList2(
         @Query("type") type: String,
-        @Query("size") size: Int = 30,
+        @Query("size") size: Int = 100,
         @Query("offset") offset: Int = 0,
         @Query("genre") genre: String? = null,
     ): SubsonicEnvelope
@@ -54,11 +54,11 @@ interface SubsonicApi {
     @GET("rest/search3.view")
     suspend fun search3(
         @Query("query") query: String,
-        @Query("artistCount") artistCount: Int = 20,
+        @Query("artistCount") artistCount: Int = 100,
         @Query("artistOffset") artistOffset: Int = 0,
-        @Query("albumCount") albumCount: Int = 20,
+        @Query("albumCount") albumCount: Int = 100,
         @Query("albumOffset") albumOffset: Int = 0,
-        @Query("songCount") songCount: Int = 30,
+        @Query("songCount") songCount: Int = 100,
         @Query("songOffset") songOffset: Int = 0,
     ): SubsonicEnvelope
 

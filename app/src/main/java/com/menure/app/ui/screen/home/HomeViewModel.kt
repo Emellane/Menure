@@ -7,6 +7,7 @@ import com.menure.app.domain.model.HomeSectionType
 import com.menure.app.domain.model.ResourceResult
 import com.menure.app.domain.model.Track
 import com.menure.app.domain.repository.LibraryRepository
+import com.menure.app.player.HomeCacheStore
 import com.menure.app.player.PlaybackController
 import com.menure.app.ui.components.toDisplayMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -40,6 +41,7 @@ data class HomeUiState(
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
+    private val homeCacheStore: HomeCacheStore,
     private val libraryRepository: LibraryRepository,
     private val playbackController: PlaybackController,
 ) : ViewModel() {
@@ -48,9 +50,25 @@ class HomeViewModel @Inject constructor(
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     init {
+        loadCachedMostPlayedTracks()
         observeSections()
         observeStarredTracks()
         refresh()
+    }
+
+    private fun loadCachedMostPlayedTracks() {
+        viewModelScope.launch {
+            val cached = homeCacheStore.loadMostPlayedTracks()
+            if (cached.isNotEmpty() && _uiState.value.mostPlayedTracks.isEmpty()) {
+                _uiState.update { it.copy(mostPlayedTracks = cached) }
+            }
+        }
+    }
+
+    private fun saveCachedMostPlayedTracks(tracks: List<Track>) {
+        viewModelScope.launch {
+            homeCacheStore.saveMostPlayedTracks(tracks)
+        }
     }
 
     private fun observeStarredTracks() {
@@ -170,6 +188,9 @@ class HomeViewModel @Inject constructor(
                 val tracksResult = tracksDeferred.await()
 
                 val mostPlayed = (tracksResult as? ResourceResult.Success)?.data
+                if (mostPlayed != null) {
+                    saveCachedMostPlayedTracks(mostPlayed)
+                }
                 val failure = homeResult as? ResourceResult.Failure
                 _uiState.update {
                     it.copy(

@@ -10,6 +10,7 @@ import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import com.menure.app.data.preferences.AuthDataStore
 import com.menure.app.ui.components.NavidromePlaceholderInterceptor
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -30,10 +31,17 @@ class MenureApp : Application(), SingletonImageLoader.Factory, Configuration.Pro
     @Inject
     lateinit var workerFactory: HiltWorkerFactory
 
+    @Inject
+    lateinit var authDataStore: AuthDataStore
+
+    @Inject
+    lateinit var placeholderInterceptor: NavidromePlaceholderInterceptor
+
     override fun onCreate() {
         super.onCreate()
-        // Pre-warm Coil disk cache journal off main thread to avoid cold-start monitor contention
+        // Pre-warm Coil disk cache and auth credentials off main thread to avoid cold-start stalls
         appScope.launch {
+            runCatching { authDataStore.getCredentials() }
             runCatching { SingletonImageLoader.get(this@MenureApp).diskCache }
         }
     }
@@ -46,7 +54,7 @@ class MenureApp : Application(), SingletonImageLoader.Factory, Configuration.Pro
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         return ImageLoader.Builder(context)
             .components {
-                add(NavidromePlaceholderInterceptor())
+                add(placeholderInterceptor)
                 add(OkHttpNetworkFetcherFactory(callFactory = { okHttpClient }))
             }
             .memoryCache {

@@ -4,9 +4,9 @@ import com.menure.app.data.preferences.AuthDataStore
 import com.menure.app.data.remote.api.SubsonicApi
 import com.menure.app.domain.model.AppError
 import com.menure.app.domain.model.PingResult
+import com.menure.app.domain.model.ResourceResult
 import com.menure.app.domain.model.ServerCredentials
 import com.menure.app.domain.repository.AuthRepository
-import com.menure.app.domain.repository.AuthResult
 import kotlinx.coroutines.flow.Flow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import retrofit2.HttpException
@@ -28,13 +28,13 @@ class AuthRepositoryImpl @Inject constructor(
         serverUrl: String,
         username: String,
         password: String,
-    ): AuthResult<PingResult> {
+    ): ResourceResult<PingResult> {
         val normalizedUrl = normalizeServerUrl(serverUrl)
-            ?: return AuthResult.Failure(AppError.InvalidUrl)
+            ?: return ResourceResult.Failure(AppError.InvalidUrl)
 
         val trimmedUsername = username.trim()
         if (trimmedUsername.isEmpty() || password.isEmpty()) {
-            return AuthResult.Failure(AppError.InvalidCredentials)
+            return ResourceResult.Failure(AppError.InvalidCredentials)
         }
 
         val candidate = ServerCredentials(
@@ -44,15 +44,15 @@ class AuthRepositoryImpl @Inject constructor(
         )
 
         val result = executePing(candidate)
-        if (result is AuthResult.Success) {
+        if (result is ResourceResult.Success) {
             authDataStore.saveCredentials(candidate)
         }
         return result
     }
 
-    override suspend fun pingCurrentServer(): AuthResult<PingResult> {
+    override suspend fun pingCurrentServer(): ResourceResult<PingResult> {
         val credentials = authDataStore.getCredentials()
-            ?: return AuthResult.Failure(AppError.InvalidCredentials)
+            ?: return ResourceResult.Failure(AppError.InvalidCredentials)
         return executePing(credentials)
     }
 
@@ -60,12 +60,12 @@ class AuthRepositoryImpl @Inject constructor(
         authDataStore.clearCredentials()
     }
 
-    private suspend fun executePing(credentials: ServerCredentials): AuthResult<PingResult> {
+    private suspend fun executePing(credentials: ServerCredentials): ResourceResult<PingResult> {
         return try {
             val envelope = subsonicApi.ping(credentials = credentials)
             val body = envelope.response
             if (body.isOk) {
-                AuthResult.Success(
+                ResourceResult.Success(
                     PingResult(
                         apiVersion = body.version,
                         serverType = body.type,
@@ -78,9 +78,9 @@ class AuthRepositoryImpl @Inject constructor(
                 when (error?.code) {
                     ERROR_WRONG_CREDENTIALS,
                     ERROR_TOKEN_AUTH_NOT_SUPPORTED,
-                    -> AuthResult.Failure(AppError.InvalidCredentials)
+                    -> ResourceResult.Failure(AppError.InvalidCredentials)
 
-                    else -> AuthResult.Failure(
+                    else -> ResourceResult.Failure(
                         AppError.ServerError(
                             code = error?.code ?: -1,
                             message = error?.message ?: "Erreur serveur inconnue",
@@ -89,15 +89,18 @@ class AuthRepositoryImpl @Inject constructor(
                 }
             }
         } catch (_: IOException) {
-            AuthResult.Failure(AppError.NetworkUnreachable)
+            ResourceResult.Failure(AppError.NetworkUnreachable)
         } catch (e: HttpException) {
-            if (e.code() == 401 || e.code() == 403) {
-                AuthResult.Failure(AppError.InvalidCredentials)
-            } else {
-                AuthResult.Failure(AppError.ServerError(e.code(), e.message()))
+            when (e.code()) {
+                401, 403 -> ResourceResult.Failure(AppError.InvalidCredentials)
+                429 -> {
+                    val retry = e.response()?.headers()?.get("Retry-After")?.toIntOrNull()
+                    ResourceResult.Failure(AppError.RateLimited(retry))
+                }
+                else -> ResourceResult.Failure(AppError.ServerError(e.code(), e.message()))
             }
         } catch (e: Exception) {
-            AuthResult.Failure(AppError.Unknown(e.message))
+            ResourceResult.Failure(AppError.Unknown(e.message))
         }
     }
 

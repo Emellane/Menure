@@ -562,56 +562,51 @@ class LibraryRepositoryImpl @Inject constructor(
         trackId: String,
         currentlyStarred: Boolean,
     ): ResourceResult<Unit> {
-        val target = !currentlyStarred
-        dao.updateTrackStarred(trackId, target)
-        val result = executeApiCall(
-            call = {
-                if (target) api.star(id = trackId) else api.unstar(id = trackId)
-            },
-            onSuccess = { },
+        if (trackId.isBlank()) return ResourceResult.Failure(AppError.Unknown("ID piste manquant"))
+        return toggleStar(
+            currentlyStarred = currentlyStarred,
+            updateLocal = { target -> dao.updateTrackStarred(trackId, target) },
+            remoteStar = { target -> if (target) api.star(id = trackId) else api.unstar(id = trackId) },
         )
-        if (result is ResourceResult.Failure) {
-            dao.updateTrackStarred(trackId, currentlyStarred)
-        } else {
-            refreshStarred()
-        }
-        return result
     }
 
     override suspend fun toggleAlbumStar(
         albumId: String,
         currentlyStarred: Boolean,
     ): ResourceResult<Unit> {
-        val target = !currentlyStarred
-        dao.updateAlbumStarred(albumId, target)
-        val result = executeApiCall(
-            call = {
-                if (target) api.star(albumId = albumId) else api.unstar(albumId = albumId)
-            },
-            onSuccess = { },
+        if (albumId.isBlank()) return ResourceResult.Failure(AppError.Unknown("ID album manquant"))
+        return toggleStar(
+            currentlyStarred = currentlyStarred,
+            updateLocal = { target -> dao.updateAlbumStarred(albumId, target) },
+            remoteStar = { target -> if (target) api.star(albumId = albumId) else api.unstar(albumId = albumId) },
         )
-        if (result is ResourceResult.Failure) {
-            dao.updateAlbumStarred(albumId, currentlyStarred)
-        } else {
-            refreshStarred()
-        }
-        return result
     }
 
     override suspend fun toggleArtistStar(
         artistId: String,
         currentlyStarred: Boolean,
     ): ResourceResult<Unit> {
+        if (artistId.isBlank()) return ResourceResult.Failure(AppError.Unknown("ID artiste manquant"))
+        return toggleStar(
+            currentlyStarred = currentlyStarred,
+            updateLocal = { target -> dao.updateArtistStarred(artistId, target) },
+            remoteStar = { target -> if (target) api.star(artistId = artistId) else api.unstar(artistId = artistId) },
+        )
+    }
+
+    private suspend inline fun toggleStar(
+        currentlyStarred: Boolean,
+        crossinline updateLocal: suspend (Boolean) -> Unit,
+        crossinline remoteStar: suspend (Boolean) -> com.menure.app.data.remote.dto.SubsonicEnvelope,
+    ): ResourceResult<Unit> {
         val target = !currentlyStarred
-        dao.updateArtistStarred(artistId, target)
+        updateLocal(target)
         val result = executeApiCall(
-            call = {
-                if (target) api.star(artistId = artistId) else api.unstar(artistId = artistId)
-            },
+            call = { remoteStar(target) },
             onSuccess = { },
         )
         if (result is ResourceResult.Failure) {
-            dao.updateArtistStarred(artistId, currentlyStarred)
+            updateLocal(currentlyStarred)
         } else {
             refreshStarred()
         }
@@ -974,10 +969,13 @@ class LibraryRepositoryImpl @Inject constructor(
         } catch (_: IOException) {
             ResourceResult.Failure(AppError.NetworkUnreachable)
         } catch (e: HttpException) {
-            if (e.code() == 401 || e.code() == 403) {
-                ResourceResult.Failure(AppError.InvalidCredentials)
-            } else {
-                ResourceResult.Failure(AppError.ServerError(e.code(), e.message()))
+            when (e.code()) {
+                401, 403 -> ResourceResult.Failure(AppError.InvalidCredentials)
+                429 -> {
+                    val retry = e.response()?.headers()?.get("Retry-After")?.toIntOrNull()
+                    ResourceResult.Failure(AppError.RateLimited(retry))
+                }
+                else -> ResourceResult.Failure(AppError.ServerError(e.code(), e.message()))
             }
         } catch (e: Exception) {
             ResourceResult.Failure(AppError.Unknown(e.message))

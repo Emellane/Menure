@@ -158,20 +158,8 @@ interface LibraryDao {
     @Query("SELECT COUNT(*) FROM tracks")
     suspend fun countTracks(): Int
 
-    @Query("SELECT * FROM tracks WHERE id = :trackId")
-    fun observeTrackById(trackId: String): Flow<TrackEntity?>
-
     @Query("SELECT id FROM tracks WHERE isStarred = 1")
     fun observeStarredTrackIds(): Flow<List<String>>
-
-    @Query("SELECT id FROM artists WHERE isStarred = 1")
-    suspend fun getStarredArtistIds(): List<String>
-
-    @Query("SELECT id FROM albums WHERE isStarred = 1")
-    suspend fun getStarredAlbumIds(): List<String>
-
-    @Query("SELECT id FROM tracks WHERE isStarred = 1")
-    suspend fun getStarredTrackIds(): List<String>
 
     @Query("SELECT * FROM tracks WHERE albumId = :albumId ORDER BY discNumber ASC, trackNumber ASC, title COLLATE NOCASE ASC")
     fun observeTracksByAlbum(albumId: String): Flow<List<TrackEntity>>

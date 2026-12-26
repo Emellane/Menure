@@ -68,17 +68,8 @@ class ExternalLyricsProvider @Inject constructor(
             urlBuilder.addQueryParameter("duration", durationSeconds.toString())
         }
 
-        val request = Request.Builder()
-            .url(urlBuilder.build())
-            .header("User-Agent", USER_AGENT)
-            .build()
-
-        plainClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@use null
-            val body = response.body?.string() ?: return@use null
-            val dto = json.decodeFromString<LrcLibResponse>(body)
-            dto.toDomainLyrics()
-        }
+        val dto = executeJsonGet<LrcLibResponse>(urlBuilder.build()) ?: return@runCatching null
+        dto.toDomainLyrics()
     }.getOrNull()
 
     private fun fetchFromLrcLibSearch(
@@ -90,19 +81,10 @@ class ExternalLyricsProvider @Inject constructor(
             .addQueryParameter("artist_name", artist)
             .build()
 
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
-            .build()
-
-        plainClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@use null
-            val body = response.body?.string() ?: return@use null
-            val results = json.decodeFromString<List<LrcLibResponse>>(body)
-            val best = results.firstOrNull { !it.syncedLyrics.isNullOrBlank() }
-                ?: results.firstOrNull { !it.plainLyrics.isNullOrBlank() }
-            best?.toDomainLyrics()
-        }
+        val results = executeJsonGet<List<LrcLibResponse>>(url) ?: return@runCatching null
+        val best = results.firstOrNull { !it.syncedLyrics.isNullOrBlank() }
+            ?: results.firstOrNull { !it.plainLyrics.isNullOrBlank() }
+        best?.toDomainLyrics()
     }.getOrNull()
 
     private fun fetchFromLyricsOvh(
@@ -114,18 +96,22 @@ class ExternalLyricsProvider @Inject constructor(
             .addPathSegment(title)
             .build()
 
+        val dto = executeJsonGet<LyricsOvhResponse>(url) ?: return@runCatching null
+        dto.lyrics?.let(LrcParser::parsePlainText)
+    }.getOrNull()
+
+    private inline fun <reified T> executeJsonGet(url: okhttp3.HttpUrl): T? {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
             .build()
 
-        plainClient.newCall(request).execute().use { response ->
+        return plainClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@use null
             val body = response.body?.string() ?: return@use null
-            val dto = json.decodeFromString<LyricsOvhResponse>(body)
-            dto.lyrics?.let(LrcParser::parsePlainText)
+            json.decodeFromString<T>(body)
         }
-    }.getOrNull()
+    }
 
     private fun LrcLibResponse.toDomainLyrics(): Lyrics? {
         if (!syncedLyrics.isNullOrBlank()) {

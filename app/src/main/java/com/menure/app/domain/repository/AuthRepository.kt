@@ -1,14 +1,11 @@
 package com.menure.app.domain.repository
 
-import com.menure.app.domain.model.AppError
 import com.menure.app.domain.model.PingResult
+import com.menure.app.domain.model.ResourceResult
 import com.menure.app.domain.model.ServerCredentials
 import kotlinx.coroutines.flow.Flow
 
-sealed interface AuthResult<out T> {
-    data class Success<T>(val data: T) : AuthResult<T>
-    data class Failure(val error: AppError) : AuthResult<Nothing>
-}
+typealias AuthResult<T> = ResourceResult<T>
 
 interface AuthRepository {
     val credentialsFlow: Flow<ServerCredentials?>

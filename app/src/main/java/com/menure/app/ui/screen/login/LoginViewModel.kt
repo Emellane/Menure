@@ -3,8 +3,8 @@ package com.menure.app.ui.screen.login
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.menure.app.domain.model.AppError
+import com.menure.app.domain.model.ResourceResult
 import com.menure.app.domain.repository.AuthRepository
-import com.menure.app.domain.repository.AuthResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,12 +50,12 @@ class LoginViewModel @Inject constructor(
                     password = current.password,
                 )
             ) {
-                is AuthResult.Success -> {
+                is ResourceResult.Success -> {
                     _uiState.update { it.copy(isLoading = false) }
                     onLoginSuccess()
                 }
 
-                is AuthResult.Failure -> {
+                is ResourceResult.Failure -> {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -71,6 +71,10 @@ class LoginViewModel @Inject constructor(
         AppError.InvalidUrl -> "Adresse du serveur invalide. Vérifie le format (ex. https://music.exemple.fr)."
         AppError.InvalidCredentials -> "Identifiant ou mot de passe incorrect."
         AppError.NetworkUnreachable -> "Impossible de joindre le serveur. Vérifie ta connexion et l'URL."
+        is AppError.RateLimited -> {
+            val wait = error.retryAfterSeconds?.let { " Réessayez dans ${it}s." }.orEmpty()
+            "Trop de tentatives.$wait"
+        }
         is AppError.ServerError -> "Erreur serveur (${error.code}) : ${error.message}"
         is AppError.Unknown -> error.message ?: "Une erreur inattendue est survenue."
     }

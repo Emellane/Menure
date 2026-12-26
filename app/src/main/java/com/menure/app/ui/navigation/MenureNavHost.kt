@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +50,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.menure.app.data.preferences.AudioPreferencesDataStore
 import com.menure.app.data.preferences.ReplayGainMode
+import com.menure.app.data.remote.DeezerImageProvider
 import com.menure.app.domain.model.DownloadStatus
 import com.menure.app.domain.model.Playlist
 import com.menure.app.domain.model.ResourceResult
@@ -59,9 +61,11 @@ import com.menure.app.domain.repository.LibraryRepository
 import com.menure.app.player.AudioEffectsController
 import com.menure.app.player.AudioStreamCache
 import com.menure.app.player.EqualizerState
+import com.menure.app.player.HomeCacheStore
 import com.menure.app.player.PlaybackController
 import com.menure.app.player.PlaybackState
 import com.menure.app.ui.components.MiniPlayer
+import com.menure.app.ui.components.NavidromePlaceholderInterceptor
 import com.menure.app.ui.components.toDisplayMessage
 import com.menure.app.ui.screen.album.AlbumDetailScreen
 import com.menure.app.ui.screen.artist.ArtistDetailScreen
@@ -79,6 +83,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -98,6 +103,9 @@ class SessionViewModel @Inject constructor(
     private val downloadRepository: DownloadRepository,
     private val audioPreferences: AudioPreferencesDataStore,
     private val audioStreamCache: AudioStreamCache,
+    private val homeCacheStore: HomeCacheStore,
+    private val deezerImageProvider: DeezerImageProvider,
+    private val placeholderInterceptor: NavidromePlaceholderInterceptor,
     val audioEffectsController: AudioEffectsController,
     val playbackController: PlaybackController,
 ) : ViewModel() {
@@ -205,6 +213,9 @@ class SessionViewModel @Inject constructor(
     fun clearCache() {
         viewModelScope.launch {
             audioStreamCache.clearCache()
+            homeCacheStore.clear()
+            deezerImageProvider.clear()
+            placeholderInterceptor.clear()
             libraryRepository.clearCache()
         }
     }
@@ -213,6 +224,9 @@ class SessionViewModel @Inject constructor(
         viewModelScope.launch {
             playbackController.clearQueue()
             audioStreamCache.clearCache()
+            homeCacheStore.clear()
+            deezerImageProvider.clear()
+            placeholderInterceptor.clear()
             downloadRepository.removeAllDownloads()
             libraryRepository.clearCache()
             authRepository.logout()
@@ -457,13 +471,15 @@ private fun MainScaffold(
                     )
                 }
                 composable<SettingsRoute> {
-                    val playbackState by playbackStateFlow.collectAsStateWithLifecycle()
+                    val isCasting by remember(playbackStateFlow) {
+                        playbackStateFlow.map { it.isCasting }.distinctUntilChanged()
+                    }.collectAsStateWithLifecycle(initialValue = playbackStateFlow.value.isCasting)
                     SettingsScreen(
                         credentials = credentials,
                         downloadedCount = downloadedCount,
                         replayGainMode = replayGainMode,
                         eqState = eqState,
-                        isCasting = playbackState.isCasting,
+                        isCasting = isCasting,
                         onSelectReplayGain = onSelectReplayGain,
                         onToggleEqEnabled = onToggleEqEnabled,
                         onSelectEqPreset = onSelectEqPreset,

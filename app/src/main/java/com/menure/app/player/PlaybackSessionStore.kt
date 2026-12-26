@@ -90,42 +90,42 @@ class PlaybackSessionStore @Inject constructor(
         }
     }
 
-    private fun Track.toSavedDto() = SavedTrackDto(
-        id = id,
-        title = title,
-        artist = artist,
-        album = album,
-        albumId = albumId,
-        trackNumber = trackNumber,
-        discNumber = discNumber,
-        durationSeconds = durationSeconds,
-        bitRate = bitRate,
-        suffix = suffix,
-        coverArtId = coverArtId,
-        isStarred = isStarred,
-        replayGainTrackDb = replayGainTrackDb,
-        replayGainAlbumDb = replayGainAlbumDb,
-    )
-
-    private fun SavedTrackDto.toDomain() = Track(
-        id = id,
-        title = title,
-        artist = artist,
-        album = album,
-        albumId = albumId,
-        trackNumber = trackNumber,
-        discNumber = discNumber,
-        durationSeconds = durationSeconds,
-        bitRate = bitRate,
-        suffix = suffix,
-        coverArtId = coverArtId,
-        isStarred = isStarred,
-        replayGainTrackDb = replayGainTrackDb,
-        replayGainAlbumDb = replayGainAlbumDb,
-    )
-
     private companion object {
         val KEY_SAVED_SESSION = stringPreferencesKey("saved_playback_session_v1")
         const val MAX_SAVED_TRACKS = 200
     }
 }
+
+internal fun Track.toSavedDto() = SavedTrackDto(
+    id = id,
+    title = title,
+    artist = artist,
+    album = album,
+    albumId = albumId,
+    trackNumber = trackNumber,
+    discNumber = discNumber,
+    durationSeconds = durationSeconds,
+    bitRate = bitRate,
+    suffix = suffix,
+    coverArtId = coverArtId,
+    isStarred = isStarred,
+    replayGainTrackDb = replayGainTrackDb,
+    replayGainAlbumDb = replayGainAlbumDb,
+)
+
+internal fun SavedTrackDto.toDomain() = Track(
+    id = id,
+    title = title,
+    artist = artist,
+    album = album,
+    albumId = albumId,
+    trackNumber = trackNumber,
+    discNumber = discNumber,
+    durationSeconds = durationSeconds,
+    bitRate = bitRate,
+    suffix = suffix,
+    coverArtId = coverArtId,
+    isStarred = isStarred,
+    replayGainTrackDb = replayGainTrackDb,
+    replayGainAlbumDb = replayGainAlbumDb,
+)

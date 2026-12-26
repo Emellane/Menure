@@ -60,6 +60,10 @@ fun AppError.toDisplayMessage(): String = when (this) {
     AppError.InvalidUrl -> "Adresse du serveur invalide."
     AppError.InvalidCredentials -> "Identifiants invalides ou session expirée."
     AppError.NetworkUnreachable -> "Serveur injoignable. Affichage du cache local."
+    is AppError.RateLimited -> {
+        val wait = retryAfterSeconds?.let { " Réessayez dans ${it}s." }.orEmpty()
+        "Trop de requêtes.$wait"
+    }
     is AppError.ServerError -> "Erreur serveur ($code) : $message"
     is AppError.Unknown -> message ?: "Erreur inattendue."
 }

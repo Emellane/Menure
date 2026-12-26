@@ -34,11 +34,8 @@ data class ArtistDetailUiState(
     val albums: List<Album> = emptyList(),
     val appearances: List<Album> = emptyList(),
     val favoriteTracks: List<Track> = emptyList(),
-    val showAllFavoriteTracks: Boolean = false,
     val topTracks: List<Track> = emptyList(),
-    val showAllTopTracks: Boolean = false,
     val biography: String? = null,
-    val isBioExpanded: Boolean = false,
     val heroImageUrl: String? = null,
     val selectedTab: ArtistReleaseTab = ArtistReleaseTab.ALBUMS,
     val similarArtists: List<Artist> = emptyList(),
@@ -56,9 +53,6 @@ data class ArtistDetailUiState(
 
     val totalSongCount: Int
         get() = albums.sumOf { it.songCount }
-
-    val totalDurationSeconds: Int
-        get() = albums.sumOf { it.durationSeconds }
 
     fun albumsByTab(artistId: String): Map<ArtistReleaseTab, List<Album>> {
         val grouped = mutableMapOf<ArtistReleaseTab, MutableList<Album>>()
@@ -183,23 +177,11 @@ class ArtistDetailViewModel @Inject constructor(
         _uiState.update { it.copy(selectedTab = tab) }
     }
 
-    fun toggleShowAllTopTracks() {
-        _uiState.update { it.copy(showAllTopTracks = !it.showAllTopTracks) }
-    }
-
-    fun toggleShowAllFavoriteTracks() {
-        _uiState.update { it.copy(showAllFavoriteTracks = !it.showAllFavoriteTracks) }
-    }
-
     fun playFavoriteTrackAt(index: Int) {
         val tracks = _uiState.value.favoriteTracks
         if (tracks.isNotEmpty()) {
             playbackController.playTracks(tracks, startIndex = index)
         }
-    }
-
-    fun toggleBioExpanded() {
-        _uiState.update { it.copy(isBioExpanded = !it.isBioExpanded) }
     }
 
     fun refresh() {
@@ -290,13 +272,6 @@ class ArtistDetailViewModel @Inject constructor(
                     )
                 }
             }
-        }
-    }
-
-    fun playTopTrackAt(index: Int) {
-        val tracks = _uiState.value.topTracks
-        if (tracks.isNotEmpty()) {
-            playbackController.playTracks(tracks, startIndex = index)
         }
     }
 

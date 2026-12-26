@@ -75,4 +75,77 @@ class SubsonicAuthInterceptorTest {
         assertEquals(SubsonicAuthHelper.computeToken("secret", salt1!!), token1)
         assertEquals(SubsonicAuthHelper.computeToken("secret", salt2!!), token2)
     }
+
+    @Test
+    fun `allows external hosts without credentials`() {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("{\"ok\":true}"))
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(SubsonicAuthInterceptor { null })
+            .build()
+
+        val externalUrl = server.url("/repos/Emellane/Menure/releases/latest")
+        val request = Request.Builder().url(externalUrl).build()
+
+        client.newCall(request).execute().use { response ->
+            assertEquals(200, response.code)
+        }
+
+        val recorded = server.takeRequest()
+        assertEquals("/repos/Emellane/Menure/releases/latest", recorded.requestUrl?.encodedPath)
+        assertEquals(null, recorded.requestUrl?.queryParameter("u"))
+        assertEquals(null, recorded.requestUrl?.queryParameter("t"))
+    }
+
+    @Test
+    fun `does not inject auth on same host with different port`() {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+
+        val otherPortUrl = server.url("/api").toString()
+        val credentials = ServerCredentials(
+            serverUrl = "http://${server.hostName}:${server.port + 1}",
+            username = "bob",
+            password = "secret",
+        )
+        val client = OkHttpClient.Builder()
+            .addInterceptor(
+                SubsonicAuthInterceptor(
+                    credentialsProvider = { credentials },
+                    cachedCredentialsProvider = { credentials },
+                ),
+            )
+            .build()
+
+        client.newCall(Request.Builder().url(otherPortUrl).build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+        }
+
+        val recorded = server.takeRequest()
+        assertEquals(null, recorded.requestUrl?.queryParameter("u"))
+        assertEquals(null, recorded.requestUrl?.queryParameter("t"))
+    }
+
+    @Test
+    fun `external host ignores invalid stored server url and avoids credentials lookup`() {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+
+        var providerCalls = 0
+        val client = OkHttpClient.Builder()
+            .addInterceptor(
+                SubsonicAuthInterceptor(
+                    credentialsProvider = {
+                        providerCalls++
+                        ServerCredentials("not-a-url", "bob", "secret")
+                    },
+                ),
+            )
+            .build()
+
+        val externalUrl = server.url("/search/artist?q=test")
+        client.newCall(Request.Builder().url(externalUrl).build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+        }
+
+        assertEquals(0, providerCalls)
+    }
 }
