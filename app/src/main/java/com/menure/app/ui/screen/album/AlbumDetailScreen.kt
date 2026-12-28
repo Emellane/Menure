@@ -357,7 +357,7 @@ private fun AlbumTrackRow(
         )
         IconButton(
             onClick = onStarClick,
-            modifier = Modifier.size(32.dp),
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(
                 imageVector = if (track.isStarred) {
@@ -401,7 +401,7 @@ private fun AlbumTrackRow(
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(
                 onClick = onDownloadClick,
-                modifier = Modifier.size(36.dp),
+                modifier = Modifier.size(48.dp),
             ) {
                 when (downloadState?.status) {
                     DownloadStatus.COMPLETED -> Icon(

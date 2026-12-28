@@ -74,6 +74,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -185,30 +186,12 @@ fun FullScreenPlayer(
                     text = track.album.ifBlank { "En cours de lecture" },
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 )
-                CastButton(modifier = Modifier.size(36.dp))
-                IconButton(onClick = { showAddToPlaylistSheet = true }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
-                        contentDescription = "Ajouter à une playlist",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        onLoadLyrics()
-                        showLyricsSheet = true
-                    },
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Lyrics,
-                        contentDescription = "Paroles",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                    )
-                }
+                CastButton(modifier = Modifier.size(48.dp))
                 IconButton(onClick = { showQueueSheet = true }) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.QueueMusic,
@@ -222,6 +205,7 @@ fun FullScreenPlayer(
                 ErrorBanner(
                     message = playbackState.errorMessage,
                     onRetry = onDismissError,
+                    actionLabel = "Fermer",
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
             }
@@ -381,75 +365,104 @@ fun FullScreenPlayer(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { showTrackInfoSheet = true },
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { showTrackInfoSheet = true },
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = "Fiche technique",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = badgeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Info,
+                                contentDescription = "Fiche technique",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = badgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    val isCustomAudio = kotlin.math.abs(playbackState.playbackSpeed - 1.0f) > 0.01f ||
+                        playbackState.skipSilenceEnabled
+                    val speedText = formatSpeedLabel(playbackState.playbackSpeed) +
+                        if (playbackState.skipSilenceEnabled) " • Silences" else ""
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (isCustomAudio) {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { showSpeedSheet = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Speed,
+                                contentDescription = "Vitesse de lecture",
+                                tint = if (isCustomAudio) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = speedText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isCustomAudio) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (isCustomAudio) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
 
-                val isCustomAudio = kotlin.math.abs(playbackState.playbackSpeed - 1.0f) > 0.01f ||
-                    playbackState.skipSilenceEnabled
-                val speedText = formatSpeedLabel(playbackState.playbackSpeed) +
-                    if (playbackState.skipSilenceEnabled) " • Silences" else ""
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (isCustomAudio) {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { showSpeedSheet = true },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            onLoadLyrics()
+                            showLyricsSheet = true
+                        },
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Speed,
-                            contentDescription = "Vitesse de lecture",
-                            tint = if (isCustomAudio) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(13.dp),
+                            imageVector = Icons.Default.Lyrics,
+                            contentDescription = "Paroles",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = speedText,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (isCustomAudio) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (isCustomAudio) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
+                    }
+                    IconButton(onClick = { showAddToPlaylistSheet = true }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                            contentDescription = "Ajouter à une playlist",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }

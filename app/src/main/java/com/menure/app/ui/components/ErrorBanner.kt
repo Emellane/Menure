@@ -24,6 +24,7 @@ fun ErrorBanner(
     message: String,
     onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    actionLabel: String = "Réessayer",
 ) {
     Surface(
         shape = RoundedCornerShape(8.dp),
@@ -47,7 +48,7 @@ fun ErrorBanner(
             if (onRetry != null) {
                 TextButton(onClick = onRetry) {
                     Text(
-                        text = "Réessayer",
+                        text = actionLabel,
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }

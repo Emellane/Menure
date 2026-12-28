@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.menure.app.domain.model.Track
 import com.menure.app.ui.components.AddToPlaylistSheet
 import com.menure.app.ui.components.CoverArtImage
+import com.menure.app.ui.components.EmptyState
 import com.menure.app.ui.components.ErrorBanner
 import com.menure.app.ui.components.MediaOptionsMenu
 import com.menure.app.ui.components.TrackListSkeleton
@@ -192,7 +193,7 @@ fun SearchScreen(
                                 },
                         ) {
                             Row(
-                                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                modifier = Modifier.padding(start = 12.dp, end = 0.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
@@ -211,7 +212,7 @@ fun SearchScreen(
                                 )
                                 IconButton(
                                     onClick = { viewModel.removeRecentSearch(recent) },
-                                    modifier = Modifier.size(24.dp),
+                                    modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
@@ -228,14 +229,21 @@ fun SearchScreen(
             return
         }
 
+        if (uiState.query.isBlank() && !uiState.hasSearched && uiState.recentSearches.isEmpty() && uiState.errorMessage == null) {
+            EmptyState(
+                icon = Icons.Default.Search,
+                message = "Recherchez un artiste, un album ou un titre dans votre bibliothèque.",
+            )
+            return
+        }
+
         if (uiState.hasSearched && results.isEmpty && uiState.errorMessage == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "Aucun résultat pour « ${uiState.query} »",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            EmptyState(
+                icon = Icons.Default.Search,
+                message = "Aucun résultat pour « ${uiState.query} »",
+                actionLabel = "Effacer la recherche",
+                onAction = { viewModel.onQueryChange("") },
+            )
             return
         }
 

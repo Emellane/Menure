@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.menure.app.domain.model.Album
 import com.menure.app.domain.model.Track
 import com.menure.app.ui.components.CoverArtImage
+import com.menure.app.ui.components.EmptyState
 import com.menure.app.ui.components.ErrorBanner
 import com.menure.app.ui.components.HomeSkeleton
 import com.menure.app.ui.util.formatDuration
@@ -179,18 +181,12 @@ fun HomeScreen(
 
                 if (uiState.isEmpty && !uiState.isRefreshing && uiState.errorMessage == null) {
                     item(key = "empty") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(32.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "Aucun album trouvé sur le serveur.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        EmptyState(
+                            icon = Icons.Default.LibraryMusic,
+                            message = "Aucun album trouvé sur le serveur.",
+                            actionLabel = "Actualiser",
+                            onAction = viewModel::refresh,
+                        )
                     }
                 }
             }
@@ -250,7 +246,7 @@ private fun HomeTracksSection(
                     }
                     IconButton(
                         onClick = { onStarClick(track) },
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
                             imageVector = if (track.isStarred) {

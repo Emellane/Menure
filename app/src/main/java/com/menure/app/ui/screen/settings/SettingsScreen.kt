@@ -235,7 +235,7 @@ fun SettingsScreen(
                         text = "${pingCooldownSeconds}s",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFEF5350),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

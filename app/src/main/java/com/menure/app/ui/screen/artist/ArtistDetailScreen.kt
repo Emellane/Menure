@@ -415,7 +415,7 @@ private fun ArtistHeroHeader(
                 IconButton(
                     onClick = onBackClick,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.45f)),
                 ) {
@@ -430,7 +430,7 @@ private fun ArtistHeroHeader(
                     IconButton(
                         onClick = onToggleStar,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.45f)),
                     ) {
@@ -551,11 +551,12 @@ private fun ArtistHeroHeader(
                     onClick = onStartRadio,
                     enabled = !isStartingRadio && !isStartingPlayback,
                     shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     if (isStartingRadio) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -564,16 +565,9 @@ private fun ArtistHeroHeader(
                             imageVector = Icons.Default.Radio,
                             contentDescription = "Radio artiste",
                             tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Radio",
-                        color = MaterialTheme.colorScheme.onBackground,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
                 }
             }
         }
@@ -625,7 +619,7 @@ private fun ArtistFavoriteTrackRow(
         }
         IconButton(
             onClick = onStarClick,
-            modifier = Modifier.size(32.dp),
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(
                 imageVector = if (track.isStarred) {
