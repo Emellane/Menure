@@ -120,6 +120,9 @@ interface LibraryDao {
     @Query("SELECT * FROM albums WHERE id = :albumId")
     fun observeAlbumById(albumId: String): Flow<AlbumEntity?>
 
+    @Query("SELECT * FROM albums WHERE id IN (:albumIds)")
+    suspend fun getAlbumsByIds(albumIds: List<String>): List<AlbumEntity>
+
     @Query("SELECT * FROM albums WHERE artistId = :artistId ORDER BY year DESC, title COLLATE NOCASE ASC")
     fun observeAlbumsByArtist(artistId: String): Flow<List<AlbumEntity>>
 

@@ -15,6 +15,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.pow
@@ -43,6 +46,8 @@ class AudioEffectsController @Inject constructor(
     private val audioPreferences: AudioPreferencesDataStore,
 ) {
     private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val attachMutex = Mutex()
+    private val requestedSessionId = AtomicInteger(0)
 
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
@@ -53,56 +58,69 @@ class AudioEffectsController @Inject constructor(
     val eqState: StateFlow<EqualizerState> = _eqState.asStateFlow()
 
     suspend fun attachToAudioSession(audioSessionId: Int) {
-        if (audioSessionId == 0 || audioSessionId == currentSessionId) return
-        release()
-        currentSessionId = audioSessionId
+        if (audioSessionId <= 0) return
+        requestedSessionId.set(audioSessionId)
+        attachMutex.withLock {
+            if (requestedSessionId.get() != audioSessionId) return
+            if (audioSessionId == currentSessionId && equalizer != null) return
 
-        val eqEnabled = audioPreferences.equalizerEnabledFlow.first()
-        val savedPreset = audioPreferences.eqPresetFlow.first()
-        val savedBands = audioPreferences.eqBandLevelsFlow.first()
-        val savedBass = audioPreferences.bassBoostStrengthFlow.first()
+            val eqEnabled = audioPreferences.equalizerEnabledFlow.first()
+            val savedPreset = audioPreferences.eqPresetFlow.first()
+            val savedBands = audioPreferences.eqBandLevelsFlow.first()
+            val savedBass = audioPreferences.bassBoostStrengthFlow.first()
 
-        runCatching {
-            val eq = Equalizer(1, audioSessionId)
-            val range = eq.bandLevelRange
-            val minMb = range.getOrElse(0) { -1500 }
-            val maxMb = range.getOrElse(1) { 1500 }
+            if (requestedSessionId.get() != audioSessionId) return
 
-            if (savedPreset != null && savedPreset in 0 until eq.numberOfPresets) {
-                runCatching { eq.usePreset(savedPreset.toShort()) }
-            } else if (savedBands.isNotEmpty()) {
-                for (i in 0 until eq.numberOfBands) {
-                    val idx = i.toShort()
-                    savedBands[idx]?.let { lvl ->
-                        runCatching { eq.setBandLevel(idx, lvl.coerceIn(minMb, maxMb)) }
+            releaseInternal()
+
+            var attachedEq: Equalizer? = null
+            runCatching {
+                val eq = Equalizer(1, audioSessionId)
+                val range = eq.bandLevelRange
+                val minMb = range.getOrElse(0) { -1500 }
+                val maxMb = range.getOrElse(1) { 1500 }
+
+                if (savedPreset != null && savedPreset in 0 until eq.numberOfPresets) {
+                    runCatching { eq.usePreset(savedPreset.toShort()) }
+                } else if (savedBands.isNotEmpty()) {
+                    for (i in 0 until eq.numberOfBands) {
+                        val idx = i.toShort()
+                        savedBands[idx]?.let { lvl ->
+                            runCatching { eq.setBandLevel(idx, lvl.coerceIn(minMb, maxMb)) }
+                        }
                     }
                 }
+                eq.enabled = eqEnabled
+                attachedEq = eq
+                equalizer = eq
+
+                val bb = runCatching {
+                    BassBoost(1, audioSessionId).apply {
+                        if (strengthSupported) {
+                            setStrength(savedBass.coerceIn(0, 1000).toShort())
+                        }
+                        enabled = eqEnabled && savedBass > 0
+                    }
+                }.getOrNull()
+                bassBoost = bb
+
+                refreshEqState(
+                    eq = eq,
+                    currentPresetOverride = if (savedPreset != null && savedPreset in 0 until eq.numberOfPresets) {
+                        savedPreset
+                    } else {
+                        null
+                    },
+                )
             }
-            eq.enabled = eqEnabled
-            equalizer = eq
 
-            val bb = runCatching {
-                BassBoost(1, audioSessionId).apply {
-                    if (strengthSupported) {
-                        setStrength(savedBass.coerceIn(0, 1000).toShort())
-                    }
-                    enabled = eqEnabled && savedBass > 0
-                }
-            }.getOrNull()
-            bassBoost = bb
+            runCatching {
+                loudnessEnhancer = LoudnessEnhancer(audioSessionId)
+            }
 
-            refreshEqState(
-                eq = eq,
-                currentPresetOverride = if (savedPreset != null && savedPreset in 0 until eq.numberOfPresets) {
-                    savedPreset
-                } else {
-                    null
-                },
-            )
-        }
-
-        runCatching {
-            loudnessEnhancer = LoudnessEnhancer(audioSessionId)
+            if (attachedEq != null) {
+                currentSessionId = audioSessionId
+            }
         }
     }
 
@@ -240,6 +258,11 @@ class AudioEffectsController @Inject constructor(
     }
 
     fun release() {
+        requestedSessionId.set(0)
+        releaseInternal()
+    }
+
+    private fun releaseInternal() {
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
         runCatching { loudnessEnhancer?.release() }

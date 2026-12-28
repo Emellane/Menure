@@ -55,11 +55,13 @@ class PlaybackController @Inject constructor(
     private var mediaController: MediaController? = null
     private var positionJob: Job? = null
     private var playTracksJob: Job? = null
+    private var restoreSessionJob: Job? = null
     private var sleepTimerJob: Job? = null
-    private var pendingAction: ((MediaController) -> Unit)? = null
+    private val pendingActions = ArrayDeque<(MediaController) -> Unit>()
     private var hasRestoredSession: Boolean = false
     private var lastSavedAtMs: Long = 0L
     private var starredTrackIds: Set<String> = emptySet()
+    private var starredIdsLoaded: Boolean = false
 
     init {
         connect()
@@ -93,6 +95,7 @@ class PlaybackController @Inject constructor(
         scope.launch {
             libraryRepository.observeStarredTrackIds().collect { starredIds ->
                 starredTrackIds = starredIds
+                starredIdsLoaded = true
                 _playbackState.update { state ->
                     val current = state.currentTrack?.let { it.copy(isStarred = it.id in starredIds) }
                     val updatedQueue = state.queue.map { track ->
@@ -139,6 +142,7 @@ class PlaybackController @Inject constructor(
                         val resumePos = state.positionMs.coerceAtLeast(0L)
                         val mediaItems = buildMediaItems(state.queue)
                         withController { controller ->
+                            if (castManager.isCasting.value) return@withController
                             controller.setMediaItems(mediaItems, safeIndex, resumePos)
                             controller.pause()
                         }
@@ -213,12 +217,12 @@ class PlaybackController @Inject constructor(
                     mediaController = controller
                     controller.addListener(playerListener)
                     syncFromPlayer(controller)
-                    val action = pendingAction
-                    pendingAction = null
+                    val queuedActions = pendingActions.toList()
+                    pendingActions.clear()
                     if (controller.mediaItemCount == 0 && !hasRestoredSession) {
-                        restoreSavedSession(controller, afterRestore = action)
+                        restoreSavedSession(controller, afterRestore = queuedActions)
                     } else {
-                        action?.invoke(controller)
+                        queuedActions.forEach { it.invoke(controller) }
                     }
                 }.onFailure {
                     controllerFuture = null
@@ -250,10 +254,12 @@ class PlaybackController @Inject constructor(
             return
         }
         playTracksJob?.cancel()
+        restoreSessionJob?.cancel()
+        restoreSessionJob = null
         hasRestoredSession = true
         playTracksJob = scope.launch {
             val targetTrack = orderedTracks[safeIndex].let { track ->
-                val isStarred = track.id in starredTrackIds || (starredTrackIds.isEmpty() && track.isStarred)
+                val isStarred = resolveIsStarred(track)
                 if (track.isStarred != isStarred) track.copy(isStarred = isStarred) else track
             }
             _playbackState.update {
@@ -269,6 +275,7 @@ class PlaybackController @Inject constructor(
             }
             val mediaItems = buildMediaItems(orderedTracks)
             withController { controller ->
+                if (castManager.isCasting.value) return@withController
                 controller.shuffleModeEnabled = false
                 controller.setMediaItems(mediaItems, safeIndex, 0L)
                 controller.prepare()
@@ -294,6 +301,7 @@ class PlaybackController @Inject constructor(
         scope.launch {
             val mediaItems = buildMediaItems(tracks)
             withController { controller ->
+                if (castManager.isCasting.value) return@withController
                 val idx = (controller.currentMediaItemIndex + 1).coerceIn(0, controller.mediaItemCount)
                 controller.addMediaItems(idx, mediaItems)
             }
@@ -316,6 +324,7 @@ class PlaybackController @Inject constructor(
         scope.launch {
             val mediaItems = buildMediaItems(tracks)
             withController { controller ->
+                if (castManager.isCasting.value) return@withController
                 controller.addMediaItems(mediaItems)
             }
         }
@@ -458,6 +467,9 @@ class PlaybackController @Inject constructor(
 
     fun clearQueue() {
         cancelSleepTimer()
+        restoreSessionJob?.cancel()
+        restoreSessionJob = null
+        hasRestoredSession = true
         scope.launch { sessionStore.clear() }
         if (castManager.isCasting.value) {
             castManager.clearQueue()
@@ -486,12 +498,14 @@ class PlaybackController @Inject constructor(
     }
 
     fun toggleShuffle() {
+        if (castManager.isCasting.value) return
         withController { controller ->
             controller.shuffleModeEnabled = !controller.shuffleModeEnabled
         }
     }
 
     fun cycleRepeatMode() {
+        if (castManager.isCasting.value) return
         withController { controller ->
             controller.repeatMode = when (controller.repeatMode) {
                 Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
@@ -604,12 +618,15 @@ class PlaybackController @Inject constructor(
         }
     }
 
+    private fun resolveIsStarred(track: Track): Boolean =
+        if (starredIdsLoaded) track.id in starredTrackIds else track.isStarred
+
     private fun withController(action: (MediaController) -> Unit) {
         val controller = mediaController
         if (controller != null && controller.isConnected) {
             action(controller)
         } else {
-            pendingAction = action
+            pendingActions.addLast(action)
             if (controller != null && !controller.isConnected) {
                 runCatching { controller.release() }
                 mediaController = null
@@ -643,12 +660,8 @@ class PlaybackController @Inject constructor(
         } else {
             (0 until player.mediaItemCount).map { index ->
                 val mapped = TrackMediaMapper.fromMediaItem(player.getMediaItemAt(index))
-                val isStarredInDb = mapped.id in starredTrackIds
-                if (starredTrackIds.isNotEmpty() || mapped.isStarred != isStarredInDb) {
-                    mapped.copy(isStarred = isStarredInDb || (starredTrackIds.isEmpty() && mapped.isStarred))
-                } else {
-                    mapped
-                }
+                val isStarred = resolveIsStarred(mapped)
+                if (mapped.isStarred != isStarred) mapped.copy(isStarred = isStarred) else mapped
             }
         }
         val currentTrack = if (canReuseQueue && currentIndex in queue.indices) {
@@ -656,8 +669,8 @@ class PlaybackController @Inject constructor(
         } else {
             player.currentMediaItem?.let { item ->
                 val mapped = TrackMediaMapper.fromMediaItem(item)
-                val isStarredInDb = mapped.id in starredTrackIds
-                mapped.copy(isStarred = isStarredInDb || (starredTrackIds.isEmpty() && mapped.isStarred))
+                val isStarred = resolveIsStarred(mapped)
+                if (mapped.isStarred != isStarred) mapped.copy(isStarred = isStarred) else mapped
             }
         }
         val duration = player.duration.takeIf { it > 0L }
@@ -687,20 +700,23 @@ class PlaybackController @Inject constructor(
 
     private fun restoreSavedSession(
         controller: MediaController,
-        afterRestore: ((MediaController) -> Unit)? = null,
+        afterRestore: List<(MediaController) -> Unit> = emptyList(),
     ) {
         hasRestoredSession = true
-        scope.launch {
+        restoreSessionJob?.cancel()
+        restoreSessionJob = scope.launch {
             val saved = sessionStore.load()
-            if (saved != null && controller.mediaItemCount == 0) {
+            if (saved != null && controller.mediaItemCount == 0 && !castManager.isCasting.value) {
                 val (tracks, indexAndPos) = saved
                 val (index, posMs) = indexAndPos
                 val mediaItems = buildMediaItems(tracks)
-                controller.setMediaItems(mediaItems, index, posMs)
-                controller.pause()
-                syncFromPlayer(controller, rebuildQueue = true)
+                if (controller.mediaItemCount == 0 && !castManager.isCasting.value) {
+                    controller.setMediaItems(mediaItems, index, posMs)
+                    controller.pause()
+                    syncFromPlayer(controller, rebuildQueue = true)
+                }
             }
-            afterRestore?.invoke(controller)
+            afterRestore.forEach { it.invoke(controller) }
         }
     }
 

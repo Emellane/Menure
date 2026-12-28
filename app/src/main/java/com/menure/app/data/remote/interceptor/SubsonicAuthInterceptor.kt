@@ -80,7 +80,7 @@ class SubsonicAuthInterceptor(
         }
 
         if (originalUrl.encodedPath.endsWith("stream.view")) {
-            val quality = streamQualityProvider()
+            val quality = originalRequest.tag(StreamQuality::class.java) ?: streamQualityProvider()
             if (quality.format != null && quality.maxBitRate != null) {
                 newUrlBuilder.setQueryParameter("format", quality.format)
                 newUrlBuilder.setQueryParameter("maxBitRate", quality.maxBitRate.toString())

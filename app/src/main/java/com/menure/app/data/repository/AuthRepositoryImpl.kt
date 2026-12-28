@@ -7,6 +7,7 @@ import com.menure.app.domain.model.PingResult
 import com.menure.app.domain.model.ResourceResult
 import com.menure.app.domain.model.ServerCredentials
 import com.menure.app.domain.repository.AuthRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import retrofit2.HttpException
@@ -99,6 +100,8 @@ class AuthRepositoryImpl @Inject constructor(
                 }
                 else -> ResourceResult.Failure(AppError.ServerError(e.code(), e.message()))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ResourceResult.Failure(AppError.Unknown(e.message))
         }

@@ -376,8 +376,10 @@ class MusicPlaybackService : MediaLibraryService() {
 
                     parentId.startsWith(PREFIX_ALBUM) -> {
                         val albumId = parentId.removePrefix(PREFIX_ALBUM)
+                        val albumEntity = libraryDao.observeAlbumById(albumId).first()
                         var tracks = libraryDao.observeTracksByAlbum(albumId).first()
-                        if (tracks.isEmpty()) {
+                        val expectedCount = albumEntity?.songCount ?: 0
+                        if (tracks.isEmpty() || expectedCount <= 0 || tracks.size < expectedCount) {
                             libraryRepository.refreshAlbumDetail(albumId)
                             tracks = libraryDao.observeTracksByAlbum(albumId).first()
                         }
@@ -390,8 +392,10 @@ class MusicPlaybackService : MediaLibraryService() {
 
                     parentId.startsWith(PREFIX_ARTIST) -> {
                         val artistId = parentId.removePrefix(PREFIX_ARTIST)
+                        val artistEntity = libraryDao.observeArtistById(artistId).first()
                         var albums = libraryDao.observeAlbumsByArtist(artistId).first()
-                        if (albums.isEmpty()) {
+                        val expectedCount = artistEntity?.albumCount ?: 0
+                        if (albums.isEmpty() || expectedCount <= 0 || albums.size < expectedCount) {
                             libraryRepository.refreshArtistDetail(artistId)
                             albums = libraryDao.observeAlbumsByArtist(artistId).first()
                         }

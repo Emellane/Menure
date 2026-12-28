@@ -220,14 +220,21 @@ class LibraryViewModel @Inject constructor(
 
     fun selectAlbumSort(order: AlbumSortOrder) {
         if (_uiState.value.albumSortOrder == order) return
+        val useServer = order.isServerOrdered || _uiState.value.selectedGenre != null
+        if (!useServer) {
+            serverAlbumsJob?.cancel()
+            serverAlbumsJob = null
+        }
         _uiState.update {
             it.copy(
                 albumSortOrder = order,
-                serverAlbums = if (order.isServerOrdered || it.selectedGenre != null) emptyList() else null,
+                serverAlbums = if (useServer) emptyList() else null,
+                isRefreshing = if (useServer) it.isRefreshing else false,
+                isLoadingMore = if (useServer) it.isLoadingMore else false,
             )
         }
         queryParams.update { it.copy(albumSortOrder = order, limit = PAGE_SIZE) }
-        if (_uiState.value.selectedGenre != null || order.isServerOrdered) {
+        if (useServer) {
             loadServerAlbumsPage(reset = true)
         }
     }
@@ -235,10 +242,16 @@ class LibraryViewModel @Inject constructor(
     fun selectGenre(genre: String?) {
         if (_uiState.value.selectedGenre == genre) return
         val useServer = genre != null || _uiState.value.albumSortOrder.isServerOrdered
+        if (!useServer) {
+            serverAlbumsJob?.cancel()
+            serverAlbumsJob = null
+        }
         _uiState.update {
             it.copy(
                 selectedGenre = genre,
                 serverAlbums = if (useServer) emptyList() else null,
+                isRefreshing = if (useServer) it.isRefreshing else false,
+                isLoadingMore = if (useServer) it.isLoadingMore else false,
             )
         }
         if (useServer) {
@@ -288,7 +301,7 @@ class LibraryViewModel @Inject constructor(
                     }
                     _uiState.update { current ->
                         val merged = if (reset) {
-                            fetched
+                            fetched.distinctBy { it.id }
                         } else {
                             (current.serverAlbums.orEmpty() + fetched).distinctBy { it.id }
                         }

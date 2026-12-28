@@ -25,14 +25,18 @@ import com.menure.app.domain.repository.ArtistDetail
 import com.menure.app.domain.repository.ArtistExtraInfo
 import com.menure.app.domain.repository.LibraryRepository
 import com.menure.app.domain.repository.PlaylistDetail
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import retrofit2.HttpException
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -42,6 +46,9 @@ class LibraryRepositoryImpl @Inject constructor(
     private val dao: LibraryDao,
     private val externalLyricsProvider: ExternalLyricsProvider,
 ) : LibraryRepository {
+
+    private val starredMutex = Mutex()
+    private val starredMutationVersion = AtomicLong(0L)
 
     override fun observeHomeSection(type: HomeSectionType): Flow<List<Album>> =
         dao.observeHomeSection(type.apiType).map { list -> list.map { it.toDomain() } }
@@ -242,6 +249,7 @@ class LibraryRepositoryImpl @Inject constructor(
             onSuccess = { body ->
                 resultList = body.genres?.genre.orEmpty()
                     .filter { it.value.isNotBlank() && (it.albumCount > 0 || it.songCount > 0) }
+                    .distinctBy { it.value }
                     .sortedByDescending { it.albumCount }
                     .map { Genre(name = it.value, songCount = it.songCount, albumCount = it.albumCount) }
             },
@@ -448,9 +456,9 @@ class LibraryRepositoryImpl @Inject constructor(
                 if (albums.isNotEmpty()) dao.upsertAlbums(albums)
                 if (tracks.isNotEmpty()) dao.upsertTracks(tracks)
                 mapped = SearchResults(
-                    artists = artists.map { it.toDomain() },
-                    albums = albums.map { it.toDomain() },
-                    tracks = tracks.map { it.toDomain() },
+                    artists = artists.map { it.toDomain() }.distinctBy { it.id },
+                    albums = albums.map { it.toDomain() }.distinctBy { it.id },
+                    tracks = tracks.map { it.toDomain() }.distinctBy { it.id },
                 )
             },
         )
@@ -537,7 +545,16 @@ class LibraryRepositoryImpl @Inject constructor(
             .flatMap { chunk -> dao.getTracksByAlbumIds(chunk) }
             .groupBy { it.albumId.orEmpty() }
 
-        val missingIds = uniqueIds.filter { cachedByAlbum[it].isNullOrEmpty() }
+        val albumMetaById = uniqueIds
+            .chunked(500)
+            .flatMap { chunk -> dao.getAlbumsByIds(chunk) }
+            .associateBy { it.id }
+
+        val missingIds = uniqueIds.filter { id ->
+            val cached = cachedByAlbum[id]
+            val expectedCount = albumMetaById[id]?.songCount ?: 0
+            cached.isNullOrEmpty() || expectedCount <= 0 || cached.size < expectedCount
+        }
         val fetchedByAlbum: Map<String, List<Track>> = if (missingIds.isEmpty()) {
             emptyMap()
         } else {
@@ -566,12 +583,8 @@ class LibraryRepositoryImpl @Inject constructor(
         }
 
         val allTracks = uniqueIds.flatMap { albumId ->
-            val cached = cachedByAlbum[albumId]
-            if (!cached.isNullOrEmpty()) {
-                cached.map { it.toDomain() }
-            } else {
-                fetchedByAlbum[albumId].orEmpty()
-            }
+            fetchedByAlbum[albumId]?.takeIf { it.isNotEmpty() }
+                ?: cachedByAlbum[albumId].orEmpty().map { it.toDomain() }
         }
 
         ResourceResult.Success(allTracks)
@@ -619,12 +632,14 @@ class LibraryRepositoryImpl @Inject constructor(
         crossinline remoteStar: suspend (Boolean) -> com.menure.app.data.remote.dto.SubsonicEnvelope,
     ): ResourceResult<Unit> {
         val target = !currentlyStarred
+        starredMutationVersion.incrementAndGet()
         updateLocal(target)
         val result = executeApiCall(
             call = { remoteStar(target) },
             onSuccess = { },
         )
         if (result is ResourceResult.Failure) {
+            starredMutationVersion.incrementAndGet()
             updateLocal(currentlyStarred)
         } else {
             refreshStarred()
@@ -632,17 +647,21 @@ class LibraryRepositoryImpl @Inject constructor(
         return result
     }
 
-    override suspend fun refreshStarred(): ResourceResult<Unit> = executeApiCall(
-        call = { api.getStarred2() },
-        onSuccess = { body ->
-            val starred = body.starred2
-            dao.replaceStarred(
-                artists = starred?.artist.orEmpty().map { it.toEntity().copy(isStarred = true) },
-                albums = starred?.album.orEmpty().map { it.toEntity().copy(isStarred = true) },
-                tracks = starred?.song.orEmpty().map { it.toEntity().copy(isStarred = true) },
-            )
-        },
-    )
+    override suspend fun refreshStarred(): ResourceResult<Unit> = starredMutex.withLock {
+        val versionAtStart = starredMutationVersion.get()
+        executeApiCall(
+            call = { api.getStarred2() },
+            onSuccess = { body ->
+                if (starredMutationVersion.get() != versionAtStart) return@executeApiCall
+                val starred = body.starred2
+                dao.replaceStarred(
+                    artists = starred?.artist.orEmpty().map { it.toEntity().copy(isStarred = true) },
+                    albums = starred?.album.orEmpty().map { it.toEntity().copy(isStarred = true) },
+                    tracks = starred?.song.orEmpty().map { it.toEntity().copy(isStarred = true) },
+                )
+            },
+        )
+    }
 
     override suspend fun scrobble(
         trackId: String,
@@ -996,6 +1015,8 @@ class LibraryRepositoryImpl @Inject constructor(
                 }
                 else -> ResourceResult.Failure(AppError.ServerError(e.code(), e.message()))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ResourceResult.Failure(AppError.Unknown(e.message))
         }

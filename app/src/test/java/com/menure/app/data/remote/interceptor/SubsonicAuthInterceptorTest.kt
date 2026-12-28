@@ -1,5 +1,6 @@
 package com.menure.app.data.remote.interceptor
 
+import com.menure.app.data.preferences.StreamQuality
 import com.menure.app.data.remote.auth.SubsonicAuthHelper
 import com.menure.app.domain.model.ServerCredentials
 import okhttp3.OkHttpClient
@@ -147,5 +148,35 @@ class SubsonicAuthInterceptorTest {
         }
 
         assertEquals(0, providerCalls)
+    }
+
+    @Test
+    fun `stream quality tag overrides default transcoding for offline downloads`() {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("audio"))
+
+        val baseUrl = server.url("").toString().trimEnd('/')
+        val credentials = ServerCredentials(
+            serverUrl = baseUrl,
+            username = "bob",
+            password = "secret",
+        )
+        val client = OkHttpClient.Builder()
+            .addInterceptor(
+                SubsonicAuthInterceptor(
+                    credentialsProvider = { credentials },
+                    streamQualityProvider = { StreamQuality.OPUS_192 },
+                ),
+            )
+            .build()
+
+        val request = Request.Builder()
+            .url("https://localhost/rest/stream.view?id=t1")
+            .tag(StreamQuality::class.java, StreamQuality.ORIGINAL)
+            .build()
+
+        client.newCall(request).execute().close()
+        val recorded = server.takeRequest()
+        assertEquals(null, recorded.requestUrl?.queryParameter("format"))
+        assertEquals(null, recorded.requestUrl?.queryParameter("maxBitRate"))
     }
 }

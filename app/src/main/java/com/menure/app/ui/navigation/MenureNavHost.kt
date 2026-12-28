@@ -131,7 +131,7 @@ class SessionViewModel @Inject constructor(
 
     fun loadLyricsForCurrentTrack() {
         val track = playbackState.value.currentTrack ?: return
-        if (lastLyricsTrackId == track.id && _lyricsState.value.lyrics != null) return
+        if (lastLyricsTrackId == track.id && (_lyricsState.value.lyrics != null || _lyricsState.value.isLoading)) return
         lastLyricsTrackId = track.id
         lyricsJob?.cancel()
         lyricsJob = viewModelScope.launch {

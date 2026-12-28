@@ -2,6 +2,7 @@ package com.menure.app.data.remote
 
 import com.menure.app.data.remote.auth.SubsonicAuthHelper
 import com.menure.app.domain.model.ServerCredentials
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -14,10 +15,23 @@ class SubsonicUrlBuilder @Inject constructor() {
      * and fresh auth query params (u, t, s, v, c, f).
      */
     fun coverArtUrl(coverArtId: String, size: Int = 500): String =
-        "https://localhost/rest/getCoverArt.view?id=$coverArtId&size=$size"
+        HttpUrl.Builder()
+            .scheme("https")
+            .host("localhost")
+            .addPathSegments("rest/getCoverArt.view")
+            .addQueryParameter("id", coverArtId)
+            .addQueryParameter("size", size.toString())
+            .build()
+            .toString()
 
     fun streamUrl(trackId: String): String =
-        "https://localhost/rest/stream.view?id=$trackId"
+        HttpUrl.Builder()
+            .scheme("https")
+            .host("localhost")
+            .addPathSegments("rest/stream.view")
+            .addQueryParameter("id", trackId)
+            .build()
+            .toString()
 
     /**
      * Builds a fully signed external URL for remote receivers like Chromecast.

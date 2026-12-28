@@ -6,10 +6,12 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.menure.app.data.local.dao.DownloadDao
 import com.menure.app.data.local.entity.DownloadEntity
+import com.menure.app.data.preferences.StreamQuality
 import com.menure.app.data.remote.SubsonicUrlBuilder
 import com.menure.app.domain.model.DownloadStatus
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -56,12 +58,17 @@ class TrackDownloadWorker @AssistedInject constructor(
         try {
             val request = Request.Builder()
                 .url(urlBuilder.streamUrl(trackId))
+                .tag(StreamQuality::class.java, StreamQuality.ORIGINAL)
                 .build()
 
-            okHttpClient.newCall(request).execute().use { response ->
+            val call = okHttpClient.newCall(request)
+            call.execute().use { response ->
                 if (!response.isSuccessful) {
                     markFailed(trackId)
-                    return@withContext Result.retry()
+                    val isPermanentClientError = response.code in 400..499 &&
+                        response.code != 408 &&
+                        response.code != 429
+                    return@withContext if (isPermanentClientError) Result.failure() else Result.retry()
                 }
 
                 val body = response.body ?: run {
@@ -78,6 +85,11 @@ class TrackDownloadWorker @AssistedInject constructor(
                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                         var read = input.read(buffer)
                         while (read >= 0) {
+                            if (isStopped) {
+                                call.cancel()
+                                tempFile.delete()
+                                return@withContext Result.failure()
+                            }
                             output.write(buffer, 0, read)
                             bytesCopied += read
                             if (contentLength > 0) {
@@ -100,6 +112,11 @@ class TrackDownloadWorker @AssistedInject constructor(
                     }
                 }
 
+                if (isStopped) {
+                    tempFile.delete()
+                    return@withContext Result.failure()
+                }
+
                 if (targetFile.exists()) targetFile.delete()
                 if (!tempFile.renameTo(targetFile)) {
                     tempFile.copyTo(targetFile, overwrite = true)
@@ -117,8 +134,12 @@ class TrackDownloadWorker @AssistedInject constructor(
                 )
             }
             Result.success()
+        } catch (e: CancellationException) {
+            tempFile.delete()
+            throw e
         } catch (_: Exception) {
             tempFile.delete()
+            if (isStopped) return@withContext Result.failure()
             markFailed(trackId)
             Result.retry()
         }

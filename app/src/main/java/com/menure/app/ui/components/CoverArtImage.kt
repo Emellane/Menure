@@ -29,6 +29,7 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import okhttp3.HttpUrl
 
 private val CoverArtShape = RoundedCornerShape(8.dp)
 
@@ -83,7 +84,14 @@ fun CoverArtImage(
     val activeRequest = remember(coverArtId, bucketSize, deezerFallbackUrl, isError) {
         when {
             !coverArtId.isNullOrBlank() && !isError -> {
-                val url = "https://localhost/rest/getCoverArt.view?id=$coverArtId&size=$bucketSize"
+                val url = HttpUrl.Builder()
+                    .scheme("https")
+                    .host("localhost")
+                    .addPathSegments("rest/getCoverArt.view")
+                    .addQueryParameter("id", coverArtId)
+                    .addQueryParameter("size", bucketSize.toString())
+                    .build()
+                    .toString()
                 val cacheKey = "cover_${coverArtId}_$bucketSize"
                 ImageRequest.Builder(context)
                     .data(url)
