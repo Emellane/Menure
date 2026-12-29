@@ -36,6 +36,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import retrofit2.HttpException
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -49,6 +50,8 @@ class LibraryRepositoryImpl @Inject constructor(
 
     private val starredMutex = Mutex()
     private val starredMutationVersion = AtomicLong(0L)
+    private val inFlightStarMutations = AtomicInteger(0)
+    private val scrobbleFlushMutex = Mutex()
 
     override fun observeHomeSection(type: HomeSectionType): Flow<List<Album>> =
         dao.observeHomeSection(type.apiType).map { list -> list.map { it.toDomain() } }
@@ -632,12 +635,17 @@ class LibraryRepositoryImpl @Inject constructor(
         crossinline remoteStar: suspend (Boolean) -> com.menure.app.data.remote.dto.SubsonicEnvelope,
     ): ResourceResult<Unit> {
         val target = !currentlyStarred
+        inFlightStarMutations.incrementAndGet()
         starredMutationVersion.incrementAndGet()
         updateLocal(target)
-        val result = executeApiCall(
-            call = { remoteStar(target) },
-            onSuccess = { },
-        )
+        val result = try {
+            executeApiCall(
+                call = { remoteStar(target) },
+                onSuccess = { },
+            )
+        } finally {
+            inFlightStarMutations.decrementAndGet()
+        }
         if (result is ResourceResult.Failure) {
             starredMutationVersion.incrementAndGet()
             updateLocal(currentlyStarred)
@@ -649,10 +657,13 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override suspend fun refreshStarred(): ResourceResult<Unit> = starredMutex.withLock {
         val versionAtStart = starredMutationVersion.get()
+        if (inFlightStarMutations.get() > 0) return@withLock ResourceResult.Success(Unit)
         executeApiCall(
             call = { api.getStarred2() },
             onSuccess = { body ->
-                if (starredMutationVersion.get() != versionAtStart) return@executeApiCall
+                if (inFlightStarMutations.get() > 0 || starredMutationVersion.get() != versionAtStart) {
+                    return@executeApiCall
+                }
                 val starred = body.starred2
                 dao.replaceStarred(
                     artists = starred?.artist.orEmpty().map { it.toEntity().copy(isStarred = true) },
@@ -673,31 +684,43 @@ class LibraryRepositoryImpl @Inject constructor(
             onSuccess = { },
         )
         if (result is ResourceResult.Failure && submission) {
-            dao.insertPendingScrobble(
-                PendingScrobbleEntity(
-                    trackId = trackId,
-                    timestampMs = timestampMs,
-                ),
-            )
+            if (isTransientScrobbleError(result.error)) {
+                dao.insertPendingScrobble(
+                    PendingScrobbleEntity(
+                        trackId = trackId,
+                        timestampMs = timestampMs,
+                    ),
+                )
+            }
         } else if (result is ResourceResult.Success && submission) {
             flushPendingScrobbles()
         }
         return result
     }
 
-    override suspend fun flushPendingScrobbles() {
+    override suspend fun flushPendingScrobbles() = scrobbleFlushMutex.withLock {
         val pending = dao.getPendingScrobbles()
         for (item in pending) {
             val res = executeApiCall(
                 call = { api.scrobble(id = item.trackId, timeMs = item.timestampMs, submission = true) },
                 onSuccess = { },
             )
-            if (res is ResourceResult.Success) {
-                dao.deletePendingScrobble(item.id)
-            } else {
-                break
+            when {
+                res is ResourceResult.Success -> dao.deletePendingScrobble(item.id)
+                res is ResourceResult.Failure && !isTransientScrobbleError(res.error) -> {
+                    dao.deletePendingScrobble(item.id)
+                }
+                else -> break
             }
         }
+    }
+
+    private fun isTransientScrobbleError(error: AppError): Boolean = when (error) {
+        AppError.NetworkUnreachable,
+        is AppError.RateLimited,
+        -> true
+        is AppError.ServerError -> error.code >= 500 || error.code == 408
+        else -> false
     }
 
     override suspend fun getLyrics(track: Track): ResourceResult<Lyrics?> {
