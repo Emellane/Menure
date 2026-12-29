@@ -33,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 
 class MenureWidgetProvider : AppWidgetProvider() {
 
@@ -55,50 +56,27 @@ class MenureWidgetProvider : AppWidgetProvider() {
         updateWidgets(context, state, entryPoint?.urlBuilder())
     }
 
-    override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        val action = intent.action ?: return
-        if (action == ACTION_PLAY_PAUSE || action == ACTION_NEXT || action == ACTION_PREV) {
-            val entryPoint = runCatching {
-                EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
-            }.getOrNull() ?: return
-            val controller = entryPoint.playbackController()
-            when (action) {
-                ACTION_PLAY_PAUSE -> controller.togglePlayPause()
-                ACTION_NEXT -> controller.skipToNext()
-                ACTION_PREV -> controller.skipToPrevious()
-            }
-        }
-    }
-
     companion object {
-        private const val ACTION_PLAY_PAUSE = "com.menure.app.widget.ACTION_PLAY_PAUSE"
-        private const val ACTION_NEXT = "com.menure.app.widget.ACTION_NEXT"
-        private const val ACTION_PREV = "com.menure.app.widget.ACTION_PREV"
-
         private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val cacheLock = Any()
+        private val cacheGeneration = AtomicLong(0L)
 
-        @Volatile
         private var lastCoverArtId: String? = null
-
-        @Volatile
         private var lastCoverBitmap: Bitmap? = null
-
-        @Volatile
         private var latestState: PlaybackState = PlaybackState()
-
-        @Volatile
         private var coverLoadJob: Job? = null
-
-        @Volatile
         private var loadingCoverArtId: String? = null
 
         fun clearCoverCache() {
-            coverLoadJob?.cancel()
-            coverLoadJob = null
-            loadingCoverArtId = null
-            lastCoverArtId = null
-            lastCoverBitmap = null
+            synchronized(cacheLock) {
+                cacheGeneration.incrementAndGet()
+                coverLoadJob?.cancel()
+                coverLoadJob = null
+                loadingCoverArtId = null
+                lastCoverArtId = null
+                lastCoverBitmap = null
+                latestState = PlaybackState()
+            }
         }
 
         fun updateWidgets(
@@ -106,51 +84,77 @@ class MenureWidgetProvider : AppWidgetProvider() {
             state: PlaybackState,
             urlBuilder: SubsonicUrlBuilder? = null,
         ) {
-            latestState = state
             val appContext = context.applicationContext
             val manager = AppWidgetManager.getInstance(appContext)
             val component = ComponentName(appContext, MenureWidgetProvider::class.java)
             val ids = manager.getAppWidgetIds(component)
-            if (ids.isEmpty()) return
 
             val track = state.currentTrack
             val coverArtId = track?.coverArtId
-            val cachedBitmap = if (coverArtId != null && coverArtId == lastCoverArtId) {
-                lastCoverBitmap
-            } else {
-                null
+            val cachedBitmap: Bitmap?
+            var shouldLaunchLoad = false
+            var loadGen = 0L
+
+            synchronized(cacheLock) {
+                latestState = state
+                cachedBitmap = if (coverArtId != null && coverArtId == lastCoverArtId) {
+                    lastCoverBitmap
+                } else {
+                    null
+                }
+                if (coverArtId == null) {
+                    cacheGeneration.incrementAndGet()
+                    coverLoadJob?.cancel()
+                    coverLoadJob = null
+                    loadingCoverArtId = null
+                    lastCoverArtId = null
+                    lastCoverBitmap = null
+                } else if (ids.isNotEmpty() && coverArtId != lastCoverArtId && urlBuilder != null) {
+                    if (!(loadingCoverArtId == coverArtId && coverLoadJob?.isActive == true)) {
+                        loadGen = cacheGeneration.incrementAndGet()
+                        coverLoadJob?.cancel()
+                        loadingCoverArtId = coverArtId
+                        shouldLaunchLoad = true
+                    }
+                }
             }
+
+            if (ids.isEmpty()) return
 
             val views = buildRemoteViews(appContext, state, cachedBitmap)
             manager.updateAppWidget(ids, views)
 
-            if (coverArtId != null && coverArtId != lastCoverArtId && urlBuilder != null) {
-                if (loadingCoverArtId == coverArtId && coverLoadJob?.isActive == true) {
-                    return
-                }
-                coverLoadJob?.cancel()
-                loadingCoverArtId = coverArtId
+            if (shouldLaunchLoad && coverArtId != null && urlBuilder != null) {
                 val coverUrl = urlBuilder.coverArtUrl(coverArtId, 200)
-                coverLoadJob = widgetScope.launch {
+                val job = widgetScope.launch {
                     val loaded = loadRoundedBitmap(appContext, coverUrl)
-                    if (loadingCoverArtId == coverArtId) {
-                        loadingCoverArtId = null
+                    var stateForUpdate: PlaybackState? = null
+                    synchronized(cacheLock) {
+                        if (cacheGeneration.get() != loadGen) return@launch
+                        if (loadingCoverArtId == coverArtId) {
+                            loadingCoverArtId = null
+                        }
+                        if (loaded != null && latestState.currentTrack?.coverArtId == coverArtId) {
+                            lastCoverArtId = coverArtId
+                            lastCoverBitmap = loaded
+                            stateForUpdate = latestState
+                        }
                     }
-                    if (loaded != null && latestState.currentTrack?.coverArtId == coverArtId) {
-                        lastCoverArtId = coverArtId
-                        lastCoverBitmap = loaded
+                    stateForUpdate?.let { freshState ->
                         val freshIds = manager.getAppWidgetIds(component)
                         if (freshIds.isNotEmpty()) {
-                            val updatedViews = buildRemoteViews(appContext, latestState, loaded)
+                            val updatedViews = buildRemoteViews(appContext, freshState, loaded)
                             manager.updateAppWidget(freshIds, updatedViews)
                         }
                     }
                 }
-            } else if (coverArtId == null) {
-                coverLoadJob?.cancel()
-                loadingCoverArtId = null
-                lastCoverArtId = null
-                lastCoverBitmap = null
+                synchronized(cacheLock) {
+                    if (cacheGeneration.get() == loadGen) {
+                        coverLoadJob = job
+                    } else {
+                        job.cancel()
+                    }
+                }
             }
         }
 
@@ -196,15 +200,15 @@ class MenureWidgetProvider : AppWidgetProvider() {
 
             views.setOnClickPendingIntent(
                 R.id.widget_btn_prev,
-                actionPendingIntent(context, ACTION_PREV, 1),
+                actionPendingIntent(context, WidgetActionReceiver.ACTION_PREV, 1),
             )
             views.setOnClickPendingIntent(
                 R.id.widget_btn_play_pause,
-                actionPendingIntent(context, ACTION_PLAY_PAUSE, 2),
+                actionPendingIntent(context, WidgetActionReceiver.ACTION_PLAY_PAUSE, 2),
             )
             views.setOnClickPendingIntent(
                 R.id.widget_btn_next,
-                actionPendingIntent(context, ACTION_NEXT, 3),
+                actionPendingIntent(context, WidgetActionReceiver.ACTION_NEXT, 3),
             )
             return views
         }
@@ -214,7 +218,7 @@ class MenureWidgetProvider : AppWidgetProvider() {
             action: String,
             requestCode: Int,
         ): PendingIntent {
-            val intent = Intent(context, MenureWidgetProvider::class.java).apply {
+            val intent = Intent(context, WidgetActionReceiver::class.java).apply {
                 this.action = action
             }
             return PendingIntent.getBroadcast(

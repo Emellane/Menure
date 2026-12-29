@@ -59,6 +59,10 @@
                 android:resource="@xml/menure_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".widget.WidgetActionReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
