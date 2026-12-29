@@ -12,11 +12,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.text.Normalizer
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -47,6 +49,10 @@ class DeezerImageProvider(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>?): Boolean =
             size > MAX_DISK_ENTRIES
     }
+
+    private val httpClient: OkHttpClient = okHttpClient.newBuilder()
+        .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
 
     private val cacheLock = Any()
     private val persistMutex = Mutex()
@@ -234,8 +240,10 @@ class DeezerImageProvider(
         val cleanTitle = cleanReleaseTitle(albumTitle)
         val cleanArtist = artistName?.trim()?.takeIf { it.length >= 2 }
         if (cleanTitle.length < 2) return null
+        val normTitle = normalize(cleanTitle)
+        if (normTitle.isEmpty()) return null
 
-        val cacheKey = "${normalize(cleanArtist.orEmpty())}|${normalize(cleanTitle)}"
+        val cacheKey = "${normalize(cleanArtist.orEmpty())}|$normTitle"
         withContext(Dispatchers.IO) { ensureDiskLoaded() }
         val (hit, cachedUrl) = getCached(albumCoverCache, cacheKey)
         if (hit) return cachedUrl
@@ -273,7 +281,7 @@ class DeezerImageProvider(
             .header("Accept", "application/json")
             .build()
 
-        okHttpClient.newCall(request).execute().use { response ->
+        httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@use LookupResult.TransientError
             val body = response.body?.string() ?: return@use LookupResult.TransientError
             val parsed = parseBestArtistImage(body, cleaned)
@@ -297,7 +305,7 @@ class DeezerImageProvider(
             .header("Accept", "application/json")
             .build()
 
-        okHttpClient.newCall(request).execute().use { response ->
+        httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@use LookupResult.TransientError
             val body = response.body?.string() ?: return@use LookupResult.TransientError
             val parsed = parseBestAlbumCover(body, cleanTitle, cleanArtist)
@@ -331,11 +339,9 @@ class DeezerImageProvider(
             candidate.optString("picture_xl"),
             candidate.optString("picture_big"),
             candidate.optString("picture_medium"),
-        ).firstOrNull { raw ->
-            raw.isNotBlank() &&
-                raw.startsWith("http", ignoreCase = true) &&
-                !raw.contains("/images/artist//", ignoreCase = true)
-        }?.replaceFirst("http://", "https://")
+        ).firstNotNullOfOrNull { raw ->
+            normalizeHttpsImageUrl(raw, "/images/artist//")
+        }
     }
 
     private fun parseBestAlbumCover(
@@ -386,11 +392,16 @@ class DeezerImageProvider(
             candidate.optString("cover_xl"),
             candidate.optString("cover_big"),
             candidate.optString("cover_medium"),
-        ).firstOrNull { raw ->
-            raw.isNotBlank() &&
-                raw.startsWith("http", ignoreCase = true) &&
-                !raw.contains("/images/cover//", ignoreCase = true)
-        }?.replaceFirst("http://", "https://")
+        ).firstNotNullOfOrNull { raw ->
+            normalizeHttpsImageUrl(raw, "/images/cover//")
+        }
+    }
+
+    private fun normalizeHttpsImageUrl(raw: String, excludedSegment: String): String? {
+        if (raw.isBlank() || raw.contains(excludedSegment, ignoreCase = true)) return null
+        val parsed = raw.trim().toHttpUrlOrNull() ?: return null
+        if (parsed.scheme != "http" && parsed.scheme != "https") return null
+        return parsed.newBuilder().scheme("https").build().toString()
     }
 
     private fun cleanReleaseTitle(raw: String): String =
@@ -409,6 +420,7 @@ class DeezerImageProvider(
         const val CACHE_FILE_NAME = "deezer_image_cache.json"
         const val MAX_DISK_ENTRIES = 500
         const val DEFAULT_PERSIST_DEBOUNCE_MS = 500L
+        const val CALL_TIMEOUT_SECONDS = 10L
         const val NEGATIVE_TTL_MS = 7L * 24 * 60 * 60 * 1000 // 7 days
         const val POSITIVE_TTL_MS = 30L * 24 * 60 * 60 * 1000 // 30 days
         internal var API_BASE_URL = "https://api.deezer.com"

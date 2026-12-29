@@ -73,6 +73,7 @@ object NetworkModule {
             .addInterceptor(authInterceptor)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
 
         if (BuildConfig.DEBUG) {
             val sensitiveParamRegex = Regex("([?&](?:u|t|s|p)=)[^&\\s]+")
