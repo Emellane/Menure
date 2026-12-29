@@ -149,10 +149,14 @@ class ExternalLyricsProvider @Inject constructor(
                 override fun onResponse(call: Call, response: Response) {
                     response.use {
                         if (!cont.isActive) return
-                        if (!it.isSuccessful) {
-                            cont.resume(null)
-                        } else {
-                            cont.resume(it.body?.string())
+                        try {
+                            if (!it.isSuccessful) {
+                                cont.resume(null)
+                            } else {
+                                cont.resume(it.body?.string())
+                            }
+                        } catch (e: IOException) {
+                            if (cont.isActive) cont.resumeWithException(e)
                         }
                     }
                 }
