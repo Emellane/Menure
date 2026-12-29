@@ -3,6 +3,7 @@ package com.menure.app.player
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -13,17 +14,24 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.menure.app.MainActivity
+import com.menure.app.R
 import com.menure.app.data.local.dao.LibraryDao
 import com.menure.app.data.mapper.toDomain
 import com.menure.app.data.preferences.AudioPreferencesDataStore
 import com.menure.app.data.preferences.ReplayGainMode
+import com.menure.app.data.remote.DeezerImageProvider
 import com.menure.app.data.remote.SubsonicUrlBuilder
 import com.menure.app.domain.model.HomeSectionType
 import com.menure.app.domain.model.ResourceResult
@@ -71,11 +79,20 @@ class MusicPlaybackService : MediaLibraryService() {
     @Inject
     lateinit var castManager: CastManager
 
+    @Inject
+    lateinit var deezerImageProvider: DeezerImageProvider
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var player: ExoPlayer? = null
     private var mediaLibrarySession: MediaLibrarySession? = null
     private var currentReplayGainMode: ReplayGainMode = ReplayGainMode.TRACK
     private var prefetchJob: Job? = null
+
+    @Volatile
+    private var currentTrackQuery: Pair<String?, String?> = null to null
+
+    @Volatile
+    private var starredTrackIds: Set<String> = emptySet()
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -151,14 +168,38 @@ class MusicPlaybackService : MediaLibraryService() {
             exoPlayer
         }
 
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this)
+                .build()
+                .apply {
+                    setSmallIcon(R.drawable.ic_notification_menure)
+                },
+        )
+
         mediaLibrarySession = MediaLibrarySession.Builder(
             this,
             initialPlayer,
             LibrarySessionCallback(),
         )
             .setSessionActivity(sessionActivity)
-            .setBitmapLoader(OkHttpBitmapLoader(okHttpClient))
+            .setBitmapLoader(
+                OkHttpBitmapLoader(
+                    okHttpClient = okHttpClient,
+                    deezerImageProvider = deezerImageProvider,
+                    currentTrackQueryProvider = { currentTrackQuery },
+                ),
+            )
+            .setCustomLayout(buildCustomLayout(initialPlayer))
             .build()
+
+        updateCurrentTrackQuery(initialPlayer.currentMediaItem)
+
+        serviceScope.launch {
+            libraryRepository.observeStarredTrackIds().collect { ids ->
+                starredTrackIds = ids
+                updateSessionCustomLayout()
+            }
+        }
 
         serviceScope.launch {
             castManager.isCasting.collect { casting ->
@@ -193,10 +234,16 @@ class MusicPlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            updateCurrentTrackQuery(mediaItem)
             prefetchJob?.cancel()
             audioStreamCache.cancelPrefetchIfMatches(null)
             applyCurrentReplayGain()
             prefetchUpcomingTracks()
+            updateSessionCustomLayout()
+        }
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            updateSessionCustomLayout()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -274,8 +321,41 @@ class MusicPlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
         ): MediaSession.ConnectionResult {
             val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
+                .buildUpon()
+                .add(CMD_TOGGLE_STAR)
+                .add(CMD_TOGGLE_SHUFFLE)
+                .build()
             val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
             return MediaSession.ConnectionResult.accept(sessionCommands, playerCommands)
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            return when (customCommand.customAction) {
+                ACTION_TOGGLE_STAR -> {
+                    val trackId = session.player.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
+                    if (trackId != null) {
+                        val currentlyStarred = trackId in starredTrackIds
+                        serviceScope.launch {
+                            libraryRepository.toggleTrackStar(trackId, currentlyStarred)
+                        }
+                    }
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+
+                ACTION_TOGGLE_SHUFFLE -> {
+                    val activePlayer = session.player
+                    activePlayer.shuffleModeEnabled = !activePlayer.shuffleModeEnabled
+                    updateSessionCustomLayout()
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+
+                else -> super.onCustomCommand(session, controller, customCommand, args)
+            }
         }
 
         override fun onGetLibraryRoot(
@@ -546,8 +626,54 @@ class MusicPlaybackService : MediaLibraryService() {
         }
     }
 
+    private fun updateCurrentTrackQuery(mediaItem: MediaItem?) {
+        val meta = mediaItem?.mediaMetadata
+        val query = meta?.albumTitle?.toString()?.takeIf { it.isNotBlank() }
+            ?: meta?.title?.toString()?.takeIf { it.isNotBlank() }
+        val artist = meta?.artist?.toString()?.takeIf { it.isNotBlank() }
+        currentTrackQuery = query to artist
+    }
+
+    private fun buildCustomLayout(activePlayer: Player): ImmutableList<CommandButton> {
+        val currentTrackId = activePlayer.currentMediaItem?.mediaId
+        val isStarred = currentTrackId != null && currentTrackId in starredTrackIds
+        val shuffleEnabled = activePlayer.shuffleModeEnabled
+
+        val starButton = CommandButton.Builder(
+            if (isStarred) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED,
+        )
+            .setSessionCommand(CMD_TOGGLE_STAR)
+            .setDisplayName(if (isStarred) "Retirer des favoris" else "Ajouter aux favoris")
+            .setCustomIconResId(
+                if (isStarred) R.drawable.ic_notif_favorite else R.drawable.ic_notif_favorite_border,
+            )
+            .setEnabled(currentTrackId != null)
+            .build()
+
+        val shuffleButton = CommandButton.Builder(
+            if (shuffleEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF,
+        )
+            .setSessionCommand(CMD_TOGGLE_SHUFFLE)
+            .setDisplayName(if (shuffleEnabled) "Désactiver l'aléatoire" else "Activer l'aléatoire")
+            .setCustomIconResId(
+                if (shuffleEnabled) R.drawable.ic_notif_shuffle_on else R.drawable.ic_notif_shuffle,
+            )
+            .build()
+
+        return ImmutableList.of(starButton, shuffleButton)
+    }
+
+    private fun updateSessionCustomLayout() {
+        val session = mediaLibrarySession ?: return
+        session.setCustomLayout(buildCustomLayout(session.player))
+    }
+
     private companion object {
         const val PREFETCH_START_DELAY_MS = 350L
+        const val ACTION_TOGGLE_STAR = "com.menure.app.action.TOGGLE_STAR"
+        const val ACTION_TOGGLE_SHUFFLE = "com.menure.app.action.TOGGLE_SHUFFLE"
+        val CMD_TOGGLE_STAR = SessionCommand(ACTION_TOGGLE_STAR, Bundle.EMPTY)
+        val CMD_TOGGLE_SHUFFLE = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
         const val NODE_ROOT = "root"
         const val NODE_HOME = "home"
         const val NODE_ALBUMS = "albums"

@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Minimalist monochrome Ménure "M" soundwave mark -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M3,18V6h2.6l4.4,7.2L14.4,6H17v12h-2.5V10.3L10.9,16H9.1L5.5,10.3V18H3z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M19,10h2v8h-2z" />
+</vector>
