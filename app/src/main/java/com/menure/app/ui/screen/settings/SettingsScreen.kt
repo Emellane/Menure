@@ -66,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.menure.app.BuildConfig
 import com.menure.app.data.preferences.ReplayGainMode
 import com.menure.app.data.preferences.StreamQuality
+import com.menure.app.data.remote.AppUpdateChecker
 import com.menure.app.domain.model.ServerCredentials
 import com.menure.app.player.EqualizerState
 import java.util.Locale
@@ -685,13 +686,16 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val targetUrl = release.apkDownloadUrl ?: release.releasePageUrl
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                },
-                            )
+                        val rawUrl = release.apkDownloadUrl ?: release.releasePageUrl
+                        val safeUrl = AppUpdateChecker.sanitizeGithubHttpsUrl(rawUrl)
+                        if (safeUrl != null) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    },
+                                )
+                            }
                         }
                         settingsViewModel.dismissUpdateDialog()
                     },

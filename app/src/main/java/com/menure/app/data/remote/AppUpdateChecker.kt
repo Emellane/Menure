@@ -3,9 +3,11 @@ package com.menure.app.data.remote
 import com.menure.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -27,8 +29,12 @@ sealed interface AppUpdateCheckResult {
 
 @Singleton
 class AppUpdateChecker @Inject constructor(
-    private val okHttpClient: OkHttpClient,
+    okHttpClient: OkHttpClient,
 ) {
+    private val client: OkHttpClient = okHttpClient.newBuilder()
+        .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
+
     suspend fun checkForUpdates(
         currentVersion: String = BuildConfig.VERSION_NAME,
     ): AppUpdateCheckResult = withContext(Dispatchers.IO) {
@@ -39,7 +45,7 @@ class AppUpdateChecker @Inject constructor(
                 .header("X-GitHub-Api-Version", "2022-11-28")
                 .build()
 
-            okHttpClient.newCall(request).execute().use { response ->
+            client.newCall(request).execute().use { response ->
                 if (response.code == 404) {
                     return@runCatching AppUpdateCheckResult.UpToDate(currentVersion)
                 }
@@ -72,7 +78,7 @@ class AppUpdateChecker @Inject constructor(
         val versionName = tagName.removePrefix("v").removePrefix("V").trim()
         val title = root.optString("name").trim().ifBlank { "Ménure $tagName" }
         val notes = root.optString("body").trim()
-        val htmlUrl = root.optString("html_url").trim().ifBlank { RELEASES_PAGE_URL }
+        val htmlUrl = sanitizeGithubHttpsUrl(root.optString("html_url")) ?: RELEASES_PAGE_URL
 
         var apkUrl: String? = null
         var apkSize: Long? = null
@@ -82,7 +88,7 @@ class AppUpdateChecker @Inject constructor(
                 val asset = assets.optJSONObject(i) ?: continue
                 val name = asset.optString("name")
                 if (name.endsWith(".apk", ignoreCase = true)) {
-                    apkUrl = asset.optString("browser_download_url").trim().takeIf { it.isNotBlank() }
+                    apkUrl = sanitizeGithubHttpsUrl(asset.optString("browser_download_url"))
                     apkSize = asset.optLong("size").takeIf { it > 0L }
                     break
                 }
@@ -101,10 +107,18 @@ class AppUpdateChecker @Inject constructor(
     }
 
     companion object {
+        private const val CALL_TIMEOUT_SECONDS = 15L
+        private val ALLOWED_HOSTS = setOf("github.com", "objects.githubusercontent.com")
         internal var LATEST_RELEASE_URL =
             "https://api.github.com/repos/Emellane/Menure/releases/latest"
         private const val RELEASES_PAGE_URL =
             "https://github.com/Emellane/Menure/releases"
+
+        internal fun sanitizeGithubHttpsUrl(raw: String?): String? {
+            val parsed = raw?.trim()?.toHttpUrlOrNull() ?: return null
+            if (!parsed.isHttps) return null
+            return if (parsed.host.lowercase() in ALLOWED_HOSTS) parsed.toString() else null
+        }
 
         fun isNewerVersion(remote: String, current: String): Boolean {
             val remoteParts = parseVersionParts(remote)

@@ -100,4 +100,26 @@ class AppUpdateCheckerTest {
         assertEquals(5_000_000L, res200.release.apkSizeBytes)
         assertTrue(res200.release.apkDownloadUrl!!.endsWith(".apk"))
     }
+
+    @Test
+    fun `parseRelease rejects non-https and non-github URLs`() {
+        val checker = AppUpdateChecker(OkHttpClient())
+        val tampered = """
+            {
+              "tag_name": "v0.3.0",
+              "name": "Ménure v0.3.0",
+              "html_url": "javascript:alert(1)",
+              "assets": [
+                {
+                  "name": "Menure-v0.3.0.apk",
+                  "size": 1000,
+                  "browser_download_url": "https://evil.example/payload.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = checker.parseRelease(tampered)!!
+        assertEquals("https://github.com/Emellane/Menure/releases", parsed.releasePageUrl)
+        assertEquals(null, parsed.apkDownloadUrl)
+    }
 }
