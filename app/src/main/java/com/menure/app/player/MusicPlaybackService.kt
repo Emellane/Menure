@@ -194,7 +194,7 @@ class MusicPlaybackService : MediaLibraryService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             prefetchJob?.cancel()
-            audioStreamCache.cancelPrefetchIfMatches(mediaItem?.localConfiguration?.customCacheKey)
+            audioStreamCache.cancelPrefetchIfMatches(null)
             applyCurrentReplayGain()
             prefetchUpcomingTracks()
         }

@@ -62,21 +62,34 @@ class DownloadRepositoryImpl @Inject constructor(
 
     override suspend fun enqueueTrack(track: Track) = withContext(Dispatchers.IO) {
         val existing = downloadDao.getByTrackId(track.id)
-        if (existing?.status == DownloadStatus.COMPLETED.name &&
-            existing.localPath?.let { File(it).exists() } == true
-        ) {
-            return@withContext
+        when (existing?.status) {
+            DownloadStatus.COMPLETED.name -> {
+                if (existing.localPath?.let { File(it).exists() } == true) return@withContext
+            }
+            DownloadStatus.QUEUED.name,
+            DownloadStatus.DOWNLOADING.name,
+            -> return@withContext
         }
 
-        downloadDao.upsert(
-            DownloadEntity(
-                trackId = track.id,
-                status = DownloadStatus.QUEUED.name,
-                progress = 0,
-                localPath = null,
-                fileSizeBytes = 0L,
-            ),
+        val queuedEntity = DownloadEntity(
+            trackId = track.id,
+            status = DownloadStatus.QUEUED.name,
+            progress = 0,
+            localPath = null,
+            fileSizeBytes = 0L,
         )
+        if (existing == null) {
+            val inserted = downloadDao.insertIfAbsent(queuedEntity)
+            if (inserted == -1L) return@withContext
+        } else {
+            downloadDao.updateIfPresent(
+                trackId = track.id,
+                status = queuedEntity.status,
+                progress = queuedEntity.progress,
+                localPath = queuedEntity.localPath,
+                fileSizeBytes = queuedEntity.fileSizeBytes,
+            )
+        }
 
         val request = OneTimeWorkRequestBuilder<TrackDownloadWorker>()
             .addTag(TAG_TRACK_DOWNLOAD)
@@ -107,8 +120,16 @@ class DownloadRepositoryImpl @Inject constructor(
     override suspend fun removeTrackDownload(trackId: String) = withContext(Dispatchers.IO) {
         workManager.cancelUniqueWork(uniqueWorkName(trackId))
         val existing = downloadDao.getByTrackId(trackId)
-        existing?.localPath?.let { File(it).delete() }
         downloadDao.deleteByTrackId(trackId)
+        existing?.localPath?.let { File(it).delete() }
+        val hashedPrefix = "${TrackDownloadWorker.hashedFileStem(trackId)}."
+        val downloadsDir = File(context.filesDir, "downloads")
+        downloadsDir.listFiles()?.forEach { file ->
+            if (file.name.startsWith(hashedPrefix)) {
+                file.delete()
+            }
+        }
+        Unit
     }
 
     override suspend fun removeAllDownloads() = withContext(Dispatchers.IO) {

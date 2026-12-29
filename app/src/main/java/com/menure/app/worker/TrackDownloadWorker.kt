@@ -18,6 +18,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 @HiltWorker
 class TrackDownloadWorker @AssistedInject constructor(
@@ -32,7 +33,7 @@ class TrackDownloadWorker @AssistedInject constructor(
         val trackId = inputData.getString(KEY_TRACK_ID) ?: return@withContext Result.failure()
         val rawSuffix = inputData.getString(KEY_SUFFIX)?.takeIf { it.isNotBlank() } ?: "audio"
 
-        val safeTrackId = sanitizeFileComponent(trackId) ?: return@withContext Result.failure()
+        val safeTrackId = hashedFileStem(trackId)
         val safeSuffix = sanitizeFileComponent(rawSuffix)?.take(10) ?: "audio"
 
         val downloadsDir = File(applicationContext.filesDir, "downloads").apply { mkdirs() }
@@ -45,15 +46,16 @@ class TrackDownloadWorker @AssistedInject constructor(
             return@withContext Result.failure()
         }
 
-        downloadDao.upsert(
-            DownloadEntity(
+        if (isStopped || downloadDao.updateIfPresent(
                 trackId = trackId,
                 status = DownloadStatus.DOWNLOADING.name,
                 progress = 0,
                 localPath = null,
                 fileSizeBytes = 0L,
-            ),
-        )
+            ) == 0
+        ) {
+            return@withContext Result.failure()
+        }
 
         try {
             val request = Request.Builder()
@@ -96,15 +98,18 @@ class TrackDownloadWorker @AssistedInject constructor(
                                 val progress = ((bytesCopied * 100) / contentLength).toInt().coerceIn(0, 99)
                                 if (progress - lastReportedProgress >= 10) {
                                     lastReportedProgress = progress
-                                    downloadDao.upsert(
-                                        DownloadEntity(
-                                            trackId = trackId,
-                                            status = DownloadStatus.DOWNLOADING.name,
-                                            progress = progress,
-                                            localPath = null,
-                                            fileSizeBytes = bytesCopied,
-                                        ),
+                                    val updated = downloadDao.updateIfPresent(
+                                        trackId = trackId,
+                                        status = DownloadStatus.DOWNLOADING.name,
+                                        progress = progress,
+                                        localPath = null,
+                                        fileSizeBytes = bytesCopied,
                                     )
+                                    if (updated == 0) {
+                                        call.cancel()
+                                        tempFile.delete()
+                                        return@withContext Result.failure()
+                                    }
                                 }
                             }
                             read = input.read(buffer)
@@ -112,8 +117,9 @@ class TrackDownloadWorker @AssistedInject constructor(
                     }
                 }
 
-                if (isStopped) {
+                if (isStopped || downloadDao.getByTrackId(trackId) == null) {
                     tempFile.delete()
+                    targetFile.delete()
                     return@withContext Result.failure()
                 }
 
@@ -123,15 +129,17 @@ class TrackDownloadWorker @AssistedInject constructor(
                     tempFile.delete()
                 }
 
-                downloadDao.upsert(
-                    DownloadEntity(
-                        trackId = trackId,
-                        status = DownloadStatus.COMPLETED.name,
-                        progress = 100,
-                        localPath = targetFile.absolutePath,
-                        fileSizeBytes = targetFile.length(),
-                    ),
+                val completedRows = downloadDao.updateIfPresent(
+                    trackId = trackId,
+                    status = DownloadStatus.COMPLETED.name,
+                    progress = 100,
+                    localPath = targetFile.absolutePath,
+                    fileSizeBytes = targetFile.length(),
                 )
+                if (completedRows == 0) {
+                    targetFile.delete()
+                    return@withContext Result.failure()
+                }
             }
             Result.success()
         } catch (e: CancellationException) {
@@ -146,14 +154,12 @@ class TrackDownloadWorker @AssistedInject constructor(
     }
 
     private suspend fun markFailed(trackId: String) {
-        downloadDao.upsert(
-            DownloadEntity(
-                trackId = trackId,
-                status = DownloadStatus.FAILED.name,
-                progress = 0,
-                localPath = null,
-                fileSizeBytes = 0L,
-            ),
+        downloadDao.updateIfPresent(
+            trackId = trackId,
+            status = DownloadStatus.FAILED.name,
+            progress = 0,
+            localPath = null,
+            fileSizeBytes = 0L,
         )
     }
 
@@ -165,5 +171,11 @@ class TrackDownloadWorker @AssistedInject constructor(
     companion object {
         const val KEY_TRACK_ID = "track_id"
         const val KEY_SUFFIX = "suffix"
+
+        internal fun hashedFileStem(trackId: String): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(trackId.toByteArray(Charsets.UTF_8))
+            return digest.joinToString("") { "%02x".format(it) }.take(32)
+        }
     }
 }

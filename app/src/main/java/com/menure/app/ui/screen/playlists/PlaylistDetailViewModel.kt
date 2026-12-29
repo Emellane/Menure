@@ -37,6 +37,7 @@ class PlaylistDetailViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(PlaylistDetailUiState())
     val uiState: StateFlow<PlaylistDetailUiState> = _uiState.asStateFlow()
+    private var isRemovingTrack = false
 
     init {
         viewModelScope.launch {
@@ -89,12 +90,18 @@ class PlaylistDetailViewModel @Inject constructor(
     }
 
     fun removeTrackAt(index: Int) {
+        if (isRemovingTrack) return
+        isRemovingTrack = true
         viewModelScope.launch {
-            when (val res = libraryRepository.removeTrackFromPlaylist(route.playlistId, index)) {
-                is ResourceResult.Success -> Unit
-                is ResourceResult.Failure -> _uiState.update {
-                    it.copy(errorMessage = res.error.toDisplayMessage())
+            try {
+                when (val res = libraryRepository.removeTrackFromPlaylist(route.playlistId, index)) {
+                    is ResourceResult.Success -> Unit
+                    is ResourceResult.Failure -> _uiState.update {
+                        it.copy(errorMessage = res.error.toDisplayMessage())
+                    }
                 }
+            } finally {
+                isRemovingTrack = false
             }
         }
     }

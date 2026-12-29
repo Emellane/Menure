@@ -16,12 +16,14 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.coroutineContext
 
 @OptIn(UnstableApi::class)
 @Singleton
@@ -35,8 +37,12 @@ class AudioStreamCache @Inject constructor(
         SimpleCache(cacheDir, evictor, dbProvider)
     }
 
-    private val activeWriter = AtomicReference<CacheWriter?>(null)
-    private val activeCacheKey = AtomicReference<String?>(null)
+    private data class ActivePrefetch(
+        val cacheKey: String,
+        val writer: CacheWriter,
+    )
+
+    private val activePrefetch = AtomicReference<ActivePrefetch?>(null)
 
     fun createDataSourceFactory(okHttpClient: OkHttpClient): CacheDataSource.Factory {
         val httpFactory = OkHttpDataSource.Factory(okHttpClient)
@@ -48,9 +54,13 @@ class AudioStreamCache @Inject constructor(
     }
 
     fun cancelPrefetchIfMatches(cacheKey: String?) {
-        if (cacheKey == null || activeCacheKey.get() == cacheKey) {
-            activeWriter.getAndSet(null)?.cancel()
-            activeCacheKey.set(null)
+        while (true) {
+            val current = activePrefetch.get() ?: return
+            if (cacheKey != null && current.cacheKey != cacheKey) return
+            if (activePrefetch.compareAndSet(current, null)) {
+                current.writer.cancel()
+                return
+            }
         }
     }
 
@@ -73,8 +83,11 @@ class AudioStreamCache @Inject constructor(
 
         val cacheDataSource = createDataSourceFactory(okHttpClient).createDataSourceForDownloading()
         val writer = CacheWriter(cacheDataSource, dataSpec, null, null)
-        activeWriter.getAndSet(writer)?.cancel()
-        activeCacheKey.set(cacheKey)
+        val entry = ActivePrefetch(cacheKey, writer)
+        activePrefetch.getAndSet(entry)?.writer?.cancel()
+        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) writer.cancel()
+        }
         try {
             writer.cache()
         } catch (e: CancellationException) {
@@ -83,8 +96,8 @@ class AudioStreamCache @Inject constructor(
         } catch (_: Exception) {
             // Best-effort prefetch; playback will stream directly if prefetch fails
         } finally {
-            activeWriter.compareAndSet(writer, null)
-            activeCacheKey.compareAndSet(cacheKey, null)
+            cancelHandle?.dispose()
+            activePrefetch.compareAndSet(entry, null)
         }
     }
 

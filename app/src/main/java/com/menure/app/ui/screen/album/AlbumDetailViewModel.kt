@@ -51,6 +51,7 @@ class AlbumDetailViewModel @Inject constructor(
 
     private var similarLoadedForArtist: String? = null
     private var hasSyncedSingleStar: Boolean = false
+    private var pendingSingleStarSync: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -60,6 +61,10 @@ class AlbumDetailViewModel @Inject constructor(
                         album = detail.album,
                         tracks = detail.tracks,
                     )
+                }
+                if (pendingSingleStarSync && detail.album != null && detail.tracks.isNotEmpty()) {
+                    pendingSingleStarSync = false
+                    syncSingleTrackStarIfNeeded(detail.album, detail.tracks)
                 }
                 val artistId = detail.album?.artistId
                 if (detail.album != null && similarLoadedForArtist != (artistId ?: "__none__")) {
@@ -87,7 +92,12 @@ class AlbumDetailViewModel @Inject constructor(
             when (val result = libraryRepository.refreshAlbumDetail(route.albumId)) {
                 is ResourceResult.Success -> {
                     _uiState.update { it.copy(isRefreshing = false) }
-                    syncSingleTrackStarIfNeeded()
+                    pendingSingleStarSync = true
+                    val state = _uiState.value
+                    val album = state.album
+                    if (album != null && state.tracks.isNotEmpty()) {
+                        syncSingleTrackStarIfNeeded(album, state.tracks)
+                    }
                 }
                 is ResourceResult.Failure -> _uiState.update {
                     it.copy(
@@ -99,13 +109,12 @@ class AlbumDetailViewModel @Inject constructor(
         }
     }
 
-    private fun syncSingleTrackStarIfNeeded() {
+    private fun syncSingleTrackStarIfNeeded(album: Album, tracks: List<Track>) {
         if (hasSyncedSingleStar) return
-        val state = _uiState.value
-        val album = state.album ?: return
-        val singleTrack = state.tracks.singleOrNull() ?: return
+        val singleTrack = tracks.singleOrNull() ?: return
         if (album.songCount <= 1 && album.isStarred != singleTrack.isStarred) {
             hasSyncedSingleStar = true
+            pendingSingleStarSync = false
             viewModelScope.launch {
                 if (album.isStarred && !singleTrack.isStarred) {
                     libraryRepository.toggleTrackStar(singleTrack.id, currentlyStarred = false)
@@ -165,8 +174,8 @@ class AlbumDetailViewModel @Inject constructor(
         val singleTrack = state.tracks.singleOrNull()?.takeIf { album.songCount <= 1 }
         hasSyncedSingleStar = true
         viewModelScope.launch {
-            libraryRepository.toggleAlbumStar(album.id, album.isStarred)
-            if (singleTrack != null && singleTrack.isStarred != targetStarred) {
+            val res = libraryRepository.toggleAlbumStar(album.id, album.isStarred)
+            if (res is ResourceResult.Success && singleTrack != null && singleTrack.isStarred != targetStarred) {
                 libraryRepository.toggleTrackStar(singleTrack.id, singleTrack.isStarred)
             }
         }
@@ -179,8 +188,8 @@ class AlbumDetailViewModel @Inject constructor(
         val isSingle = album != null && album.songCount <= 1 && state.tracks.size == 1
         hasSyncedSingleStar = true
         viewModelScope.launch {
-            libraryRepository.toggleTrackStar(track.id, track.isStarred)
-            if (isSingle && album.isStarred != targetStarred) {
+            val res = libraryRepository.toggleTrackStar(track.id, track.isStarred)
+            if (res is ResourceResult.Success && isSingle && album.isStarred != targetStarred) {
                 libraryRepository.toggleAlbumStar(album.id, album.isStarred)
             }
         }

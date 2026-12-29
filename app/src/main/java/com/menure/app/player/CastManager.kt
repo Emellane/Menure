@@ -97,7 +97,7 @@ class CastManager @Inject constructor(
         }
 
         override fun onDeviceVolumeChanged(volume: Int, muted: Boolean) {
-            val max = (remoteCastPlayer?.deviceInfo?.maxVolume ?: MAX_VOLUME_STEPS).coerceAtLeast(1)
+            val max = remoteCastPlayer?.deviceInfo?.maxVolume?.takeIf { it > 0 } ?: MAX_VOLUME_STEPS
             Log.d(TAG, "onDeviceVolumeChanged: volume=$volume/$max, muted=$muted")
             _castVolume.value = (volume.toFloat() / max.toFloat()).coerceIn(0f, 1f)
             _isCastMuted.value = muted
@@ -130,6 +130,8 @@ class CastManager @Inject constructor(
 
                     override fun onCastSessionUnavailable() {
                         Log.d(TAG, "Cast session unavailable")
+                        castLoadJob?.cancel()
+                        castLoadJob = null
                         _isCasting.value = false
                         _castDeviceName.value = null
                         _castSnapshot.value = null
@@ -177,7 +179,11 @@ class CastManager @Inject constructor(
                         .build()
                 }
             }
-            if (castItems.isNotEmpty() && player.isCastSessionAvailable) {
+            if (isActive &&
+                castItems.isNotEmpty() &&
+                player.isCastSessionAvailable &&
+                authDataStore.getCachedCredentials() == credentials
+            ) {
                 val safeIndex = startIndex.coerceIn(0, castItems.lastIndex)
                 player.setMediaItems(castItems, safeIndex, positionMs)
                 player.prepare()
@@ -206,6 +212,8 @@ class CastManager @Inject constructor(
     }
 
     fun clearQueue() {
+        castLoadJob?.cancel()
+        castLoadJob = null
         val player = remoteCastPlayer
         player?.stop()
         player?.clearMediaItems()

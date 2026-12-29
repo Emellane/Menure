@@ -222,6 +222,10 @@ class SessionViewModel @Inject constructor(
 
     fun logout() {
         viewModelScope.launch {
+            lyricsJob?.cancel()
+            lyricsJob = null
+            lastLyricsTrackId = null
+            _lyricsState.value = LyricsUiState()
             playbackController.clearQueue()
             audioStreamCache.clearCache()
             homeCacheStore.clear()
