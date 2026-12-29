@@ -7,10 +7,13 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.menure.app.domain.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -44,11 +47,15 @@ class PlaybackSessionStore @Inject constructor(
     private val dataStore: DataStore<Preferences>,
     private val json: Json,
 ) {
+    private val mutex = Mutex()
+    private val clearGeneration = AtomicLong(0L)
+
     suspend fun save(queue: List<Track>, currentIndex: Int, positionMs: Long) = withContext(Dispatchers.IO) {
         if (queue.isEmpty()) {
             clear()
             return@withContext
         }
+        val genAtStart = clearGeneration.get()
         val safeIndex = currentIndex.coerceIn(0, queue.lastIndex)
         val windowStart = if (queue.size <= MAX_SAVED_TRACKS) {
             0
@@ -65,27 +72,35 @@ class PlaybackSessionStore @Inject constructor(
         )
         runCatching {
             val encoded = json.encodeToString(payload)
-            dataStore.edit { prefs ->
-                prefs[KEY_SAVED_SESSION] = encoded
+            mutex.withLock {
+                if (clearGeneration.get() != genAtStart) return@withLock
+                dataStore.edit { prefs ->
+                    prefs[KEY_SAVED_SESSION] = encoded
+                }
             }
         }
     }
 
     suspend fun load(): Pair<List<Track>, Pair<Int, Long>>? = withContext(Dispatchers.IO) {
-        runCatching {
-            val raw = dataStore.data.first()[KEY_SAVED_SESSION] ?: return@withContext null
-            val session = json.decodeFromString<SavedPlaybackSession>(raw)
-            if (session.tracks.isEmpty()) return@withContext null
-            val tracks = session.tracks.map { it.toDomain() }
-            val safeIndex = session.currentIndex.coerceIn(0, tracks.lastIndex)
-            tracks to (safeIndex to session.positionMs.coerceAtLeast(0L))
-        }.getOrNull()
+        mutex.withLock {
+            runCatching {
+                val raw = dataStore.data.first()[KEY_SAVED_SESSION] ?: return@runCatching null
+                val session = json.decodeFromString<SavedPlaybackSession>(raw)
+                if (session.tracks.isEmpty()) return@runCatching null
+                val tracks = session.tracks.map { it.toDomain() }
+                val safeIndex = session.currentIndex.coerceIn(0, tracks.lastIndex)
+                tracks to (safeIndex to session.positionMs.coerceAtLeast(0L))
+            }.getOrNull()
+        }
     }
 
     suspend fun clear() {
-        runCatching {
-            dataStore.edit { prefs ->
-                prefs.remove(KEY_SAVED_SESSION)
+        clearGeneration.incrementAndGet()
+        mutex.withLock {
+            runCatching {
+                dataStore.edit { prefs ->
+                    prefs.remove(KEY_SAVED_SESSION)
+                }
             }
         }
     }
