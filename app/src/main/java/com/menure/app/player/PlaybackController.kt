@@ -477,6 +477,8 @@ class PlaybackController @Inject constructor(
                 PlaybackState(
                     shuffleEnabled = it.shuffleEnabled,
                     repeatMode = it.repeatMode,
+                    playbackSpeed = it.playbackSpeed,
+                    skipSilenceEnabled = it.skipSilenceEnabled,
                     isCasting = it.isCasting,
                     castDeviceName = it.castDeviceName,
                     castVolume = it.castVolume,
@@ -493,6 +495,8 @@ class PlaybackController @Inject constructor(
             PlaybackState(
                 shuffleEnabled = it.shuffleEnabled,
                 repeatMode = it.repeatMode,
+                playbackSpeed = it.playbackSpeed,
+                skipSilenceEnabled = it.skipSilenceEnabled,
             )
         }
     }
