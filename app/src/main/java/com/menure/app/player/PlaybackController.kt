@@ -642,7 +642,7 @@ class PlaybackController @Inject constructor(
 
     private suspend fun buildMediaItems(tracks: List<Track>): List<MediaItem> {
         val localPaths = downloadRepository.getCompletedLocalPaths()
-        val qualityKey = audioPreferences.resolveActiveQuality(context).name
+        val qualityKey = audioPreferences.resolveActiveQualityFresh(context).name
         return withContext(Dispatchers.Default) {
             tracks.map { track ->
                 TrackMediaMapper.toMediaItem(track, urlBuilder, localPaths[track.id], qualityKey)

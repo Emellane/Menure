@@ -95,6 +95,9 @@ class MusicPlaybackService : MediaLibraryService() {
     @Volatile
     private var starredTrackIds: Set<String> = emptySet()
 
+    @Volatile
+    private var starredIdsLoaded: Boolean = false
+
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
@@ -199,6 +202,7 @@ class MusicPlaybackService : MediaLibraryService() {
         serviceScope.launch {
             libraryRepository.observeStarredTrackIds().collect { ids ->
                 starredTrackIds = ids
+                starredIdsLoaded = true
                 updateSessionCustomLayout()
             }
         }
@@ -343,8 +347,12 @@ class MusicPlaybackService : MediaLibraryService() {
                 ACTION_TOGGLE_STAR -> {
                     val trackId = session.player.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
                     if (trackId != null) {
-                        val currentlyStarred = trackId in starredTrackIds
                         serviceScope.launch {
+                            val currentlyStarred = if (starredIdsLoaded) {
+                                trackId in starredTrackIds
+                            } else {
+                                trackId in libraryDao.observeStarredTrackIds().first()
+                            }
                             libraryRepository.toggleTrackStar(trackId, currentlyStarred)
                         }
                     }
@@ -591,12 +599,17 @@ class MusicPlaybackService : MediaLibraryService() {
                 try {
                     val needsResolve = mediaItems.any { it.localConfiguration == null }
                     val localPaths = if (needsResolve) downloadRepository.getCompletedLocalPaths() else emptyMap()
+                    val qualityKey = if (needsResolve) {
+                        audioPreferences.resolveActiveQualityFresh(this@MusicPlaybackService).name
+                    } else {
+                        "ORIGINAL"
+                    }
                     val resolved = mediaItems.map { item ->
                         if (item.localConfiguration != null) {
                             item
                         } else {
                             val track = TrackMediaMapper.fromMediaItem(item)
-                            TrackMediaMapper.toMediaItem(track, urlBuilder, localPaths[track.id])
+                            TrackMediaMapper.toMediaItem(track, urlBuilder, localPaths[track.id], qualityKey)
                         }
                     }.toMutableList()
                     future.set(resolved)
