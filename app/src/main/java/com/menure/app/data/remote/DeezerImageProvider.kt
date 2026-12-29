@@ -2,6 +2,7 @@ package com.menure.app.data.remote
 
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -269,7 +270,7 @@ class DeezerImageProvider(
         }
     }
 
-    private fun fetchArtistImage(cleaned: String): LookupResult = runCatching {
+    private fun fetchArtistImage(cleaned: String): LookupResult = try {
         val url = "$API_BASE_URL/search/artist".toHttpUrl()
             .newBuilder()
             .addQueryParameter("q", cleaned)
@@ -287,13 +288,17 @@ class DeezerImageProvider(
             val parsed = parseBestArtistImage(body, cleaned)
             if (parsed != null) LookupResult.Found(parsed) else LookupResult.NotFound
         }
-    }.getOrDefault(LookupResult.TransientError)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        LookupResult.TransientError
+    }
 
     private fun fetchAlbumCover(
         query: String,
         cleanTitle: String,
         cleanArtist: String?,
-    ): LookupResult = runCatching {
+    ): LookupResult = try {
         val url = "$API_BASE_URL/search/album".toHttpUrl()
             .newBuilder()
             .addQueryParameter("q", query)
@@ -311,7 +316,11 @@ class DeezerImageProvider(
             val parsed = parseBestAlbumCover(body, cleanTitle, cleanArtist)
             if (parsed != null) LookupResult.Found(parsed) else LookupResult.NotFound
         }
-    }.getOrDefault(LookupResult.TransientError)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        LookupResult.TransientError
+    }
 
     private fun parseBestArtistImage(jsonBody: String, targetName: String): String? {
         val root = JSONObject(jsonBody)

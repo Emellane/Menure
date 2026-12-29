@@ -1,6 +1,7 @@
 package com.menure.app.data.remote
 
 import com.menure.app.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -38,7 +39,7 @@ class AppUpdateChecker @Inject constructor(
     suspend fun checkForUpdates(
         currentVersion: String = BuildConfig.VERSION_NAME,
     ): AppUpdateCheckResult = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val request = Request.Builder()
                 .url(LATEST_RELEASE_URL)
                 .header("Accept", "application/vnd.github+json")
@@ -47,18 +48,18 @@ class AppUpdateChecker @Inject constructor(
 
             client.newCall(request).execute().use { response ->
                 if (response.code == 404) {
-                    return@runCatching AppUpdateCheckResult.UpToDate(currentVersion)
+                    return@withContext AppUpdateCheckResult.UpToDate(currentVersion)
                 }
                 if (response.code == 429 || (response.code == 403 && response.header("X-RateLimit-Remaining") == "0")) {
-                    return@runCatching AppUpdateCheckResult.Error("Limite GitHub atteinte, réessayez plus tard")
+                    return@withContext AppUpdateCheckResult.Error("Limite GitHub atteinte, réessayez plus tard")
                 }
                 if (!response.isSuccessful) {
-                    return@runCatching AppUpdateCheckResult.Error("HTTP ${response.code}")
+                    return@withContext AppUpdateCheckResult.Error("HTTP ${response.code}")
                 }
                 val raw = response.body?.string()
-                    ?: return@runCatching AppUpdateCheckResult.Error("Réponse vide")
+                    ?: return@withContext AppUpdateCheckResult.Error("Réponse vide")
                 val release = parseRelease(raw)
-                    ?: return@runCatching AppUpdateCheckResult.Error("Version distante invalide")
+                    ?: return@withContext AppUpdateCheckResult.Error("Version distante invalide")
 
                 if (isNewerVersion(release.versionName, currentVersion)) {
                     AppUpdateCheckResult.UpdateAvailable(release)
@@ -66,7 +67,9 @@ class AppUpdateChecker @Inject constructor(
                     AppUpdateCheckResult.UpToDate(currentVersion)
                 }
             }
-        }.getOrElse { err ->
+        } catch (e: CancellationException) {
+            throw e
+        } catch (err: Exception) {
             AppUpdateCheckResult.Error(err.localizedMessage ?: "Vérification impossible")
         }
     }

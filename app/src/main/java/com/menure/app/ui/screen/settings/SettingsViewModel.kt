@@ -16,6 +16,7 @@ import com.menure.app.player.AudioStreamCache
 import com.menure.app.ui.components.NavidromePlaceholderInterceptor
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -106,7 +107,13 @@ class SettingsViewModel @Inject constructor(
             _pingStatus.value = PingStatus.Testing
             val start = SystemClock.elapsedRealtime()
             val result = withContext(Dispatchers.IO) {
-                runCatching { subsonicApi.ping().response }
+                try {
+                    Result.success(subsonicApi.ping().response)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
             }
             val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
             result.onSuccess { body ->
