@@ -84,10 +84,10 @@ class LibraryRepositoryImpl @Inject constructor(
         if (listStatus is ResourceResult.Failure) return@coroutineScope listStatus
         if (topAlbumIds.isEmpty()) return@coroutineScope ResourceResult.Success(emptyList())
 
-        val songsWithCount = topAlbumIds.map { albumId ->
+        val fetchResults = topAlbumIds.map { albumId ->
             async {
                 var songs: List<Pair<Track, Int>> = emptyList()
-                executeApiCall(
+                val status = executeApiCall(
                     call = { api.getAlbum(albumId) },
                     onSuccess = { body ->
                         val entities = body.album?.song.orEmpty().map { it.toEntity() }
@@ -97,9 +97,12 @@ class LibraryRepositoryImpl @Inject constructor(
                             .map { it.toEntity().toDomain() to (it.playCount ?: 0) }
                     },
                 )
-                songs
+                songs to (status as? ResourceResult.Failure)
             }
-        }.awaitAll().flatten()
+        }.awaitAll()
+
+        val firstFailure = fetchResults.firstNotNullOfOrNull { it.second }
+        val songsWithCount = fetchResults.flatMap { it.first }
 
         val sorted = songsWithCount
             .distinctBy { it.first.id }
@@ -107,7 +110,11 @@ class LibraryRepositoryImpl @Inject constructor(
             .take(limit)
             .map { it.first }
 
-        ResourceResult.Success(sorted)
+        if (sorted.isEmpty() && firstFailure != null) {
+            firstFailure
+        } else {
+            ResourceResult.Success(sorted)
+        }
     }
 
     override suspend fun getRandomTracks(count: Int): ResourceResult<List<Track>> {
@@ -353,9 +360,7 @@ class LibraryRepositoryImpl @Inject constructor(
         call = { api.getPlaylists() },
         onSuccess = { body ->
             val playlists = body.playlists?.playlist.orEmpty().map { it.toEntity() }
-            playlists.chunked(1000).forEach { chunk ->
-                dao.upsertPlaylists(chunk)
-            }
+            dao.replacePlaylists(playlists)
         },
     )
 
@@ -558,13 +563,14 @@ class LibraryRepositoryImpl @Inject constructor(
             val expectedCount = albumMetaById[id]?.songCount ?: 0
             cached.isNullOrEmpty() || expectedCount <= 0 || cached.size < expectedCount
         }
+        var firstFailure: ResourceResult.Failure? = null
         val fetchedByAlbum: Map<String, List<Track>> = if (missingIds.isEmpty()) {
             emptyMap()
         } else {
-            missingIds.map { albumId ->
+            val fetchResults = missingIds.map { albumId ->
                 async {
                     var fetched: List<Track> = emptyList()
-                    executeApiCall(
+                    val status = executeApiCall(
                         call = { api.getAlbum(albumId) },
                         onSuccess = { body ->
                             val detail = body.album ?: return@executeApiCall
@@ -580,9 +586,11 @@ class LibraryRepositoryImpl @Inject constructor(
                                 .map { it.toDomain() }
                         },
                     )
-                    albumId to fetched
+                    Triple(albumId, fetched, status as? ResourceResult.Failure)
                 }
-            }.awaitAll().toMap()
+            }.awaitAll()
+            firstFailure = fetchResults.firstNotNullOfOrNull { it.third }
+            fetchResults.associate { it.first to it.second }
         }
 
         val allTracks = uniqueIds.flatMap { albumId ->
@@ -590,7 +598,11 @@ class LibraryRepositoryImpl @Inject constructor(
                 ?: cachedByAlbum[albumId].orEmpty().map { it.toDomain() }
         }
 
-        ResourceResult.Success(allTracks)
+        if (allTracks.isEmpty() && firstFailure != null) {
+            firstFailure
+        } else {
+            ResourceResult.Success(allTracks)
+        }
     }
 
     override suspend fun toggleTrackStar(

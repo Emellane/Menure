@@ -274,6 +274,29 @@ interface LibraryDao {
     @Query("DELETE FROM playlists WHERE id = :playlistId")
     suspend fun deletePlaylistById(playlistId: String)
 
+    @Query("DELETE FROM playlist_tracks WHERE playlistId NOT IN (:keepIds)")
+    suspend fun deletePlaylistTracksNotIn(keepIds: List<String>)
+
+    @Query("DELETE FROM playlists WHERE id NOT IN (:keepIds)")
+    suspend fun deletePlaylistsNotIn(keepIds: List<String>)
+
+    @Transaction
+    suspend fun replacePlaylists(playlists: List<PlaylistEntity>) {
+        if (playlists.isEmpty()) {
+            clearAllPlaylistTracks()
+            clearAllPlaylists()
+        } else {
+            val keepIds = playlists.map { it.id }
+            if (keepIds.size <= 500) {
+                deletePlaylistTracksNotIn(keepIds)
+                deletePlaylistsNotIn(keepIds)
+            }
+            playlists.chunked(500).forEach { chunk ->
+                upsertPlaylists(chunk)
+            }
+        }
+    }
+
     @Transaction
     suspend fun deletePlaylistAndRefs(playlistId: String) {
         clearTracksForPlaylist(playlistId)
