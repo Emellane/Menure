@@ -209,6 +209,7 @@ fun SearchScreen(
                                     color = MaterialTheme.colorScheme.onBackground,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                                 IconButton(
                                     onClick = { viewModel.removeRecentSearch(recent) },

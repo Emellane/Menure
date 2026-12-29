@@ -125,7 +125,6 @@ class LibraryViewModel @Inject constructor(
             libraryRepository.refreshStarred()
         }
         ensureTabLoaded(LibraryTab.ALBUMS)
-        loadGenresIfNeeded()
     }
 
     private fun observeAllPlaylists() {

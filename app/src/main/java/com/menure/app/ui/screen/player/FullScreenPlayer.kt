@@ -129,8 +129,8 @@ fun FullScreenPlayer(
     var verticalOffset by remember { mutableFloatStateOf(0f) }
     val animatedOffsetY by animateFloatAsState(targetValue = verticalOffset, label = "dismissOffset")
 
-    var isScrubbing by remember { mutableStateOf(false) }
-    var scrubPositionMs by remember { mutableFloatStateOf(0f) }
+    var isScrubbing by remember(track.id) { mutableStateOf(false) }
+    var scrubPositionMs by remember(track.id) { mutableFloatStateOf(0f) }
 
     val displayedPositionMs = if (isScrubbing) {
         scrubPositionMs.toLong()
