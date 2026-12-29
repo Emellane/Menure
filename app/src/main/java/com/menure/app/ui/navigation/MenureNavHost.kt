@@ -37,7 +37,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import coil3.SingletonImageLoader
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -50,6 +52,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.menure.app.data.preferences.AudioPreferencesDataStore
 import com.menure.app.data.preferences.ReplayGainMode
+import com.menure.app.data.preferences.SearchHistoryStore
 import com.menure.app.data.remote.DeezerImageProvider
 import com.menure.app.domain.model.DownloadStatus
 import com.menure.app.domain.model.Playlist
@@ -64,9 +67,11 @@ import com.menure.app.player.EqualizerState
 import com.menure.app.player.HomeCacheStore
 import com.menure.app.player.PlaybackController
 import com.menure.app.player.PlaybackState
+import com.menure.app.player.ScrobbleManager
 import com.menure.app.ui.components.MiniPlayer
 import com.menure.app.ui.components.NavidromePlaceholderInterceptor
 import com.menure.app.ui.components.toDisplayMessage
+import com.menure.app.widget.MenureWidgetProvider
 import com.menure.app.ui.screen.album.AlbumDetailScreen
 import com.menure.app.ui.screen.artist.ArtistDetailScreen
 import com.menure.app.ui.screen.home.HomeScreen
@@ -78,6 +83,8 @@ import com.menure.app.ui.screen.playlists.PlaylistDetailScreen
 import com.menure.app.ui.screen.search.SearchScreen
 import com.menure.app.ui.screen.settings.SettingsScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import android.content.Context
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -98,14 +105,17 @@ sealed interface SessionState {
 
 @HiltViewModel
 class SessionViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val authRepository: AuthRepository,
     private val libraryRepository: LibraryRepository,
     private val downloadRepository: DownloadRepository,
     private val audioPreferences: AudioPreferencesDataStore,
+    private val searchHistoryStore: SearchHistoryStore,
     private val audioStreamCache: AudioStreamCache,
     private val homeCacheStore: HomeCacheStore,
     private val deezerImageProvider: DeezerImageProvider,
     private val placeholderInterceptor: NavidromePlaceholderInterceptor,
+    private val scrobbleManager: ScrobbleManager,
     val audioEffectsController: AudioEffectsController,
     val playbackController: PlaybackController,
 ) : ViewModel() {
@@ -210,12 +220,22 @@ class SessionViewModel @Inject constructor(
         }
     }
 
+    private fun clearImageCaches() {
+        runCatching {
+            val loader = SingletonImageLoader.get(appContext)
+            loader.memoryCache?.clear()
+            loader.diskCache?.clear()
+        }
+        MenureWidgetProvider.clearCoverCache()
+    }
+
     fun clearCache() {
         viewModelScope.launch {
             audioStreamCache.clearCache()
             homeCacheStore.clear()
             deezerImageProvider.clear()
             placeholderInterceptor.clear()
+            clearImageCaches()
             libraryRepository.clearCache()
         }
     }
@@ -226,11 +246,14 @@ class SessionViewModel @Inject constructor(
             lyricsJob = null
             lastLyricsTrackId = null
             _lyricsState.value = LyricsUiState()
+            scrobbleManager.reset()
             playbackController.clearQueue()
             audioStreamCache.clearCache()
             homeCacheStore.clear()
+            searchHistoryStore.clear()
             deezerImageProvider.clear()
             placeholderInterceptor.clear()
+            clearImageCaches()
             downloadRepository.removeAllDownloads()
             libraryRepository.clearCache()
             authRepository.logout()

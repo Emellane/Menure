@@ -16,30 +16,51 @@ class ScrobbleManager @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private val stateLock = Any()
     private var lastStartedTrackId: String? = null
     private var scrobbledTrackId: String? = null
     private var lastPositionMs: Long = 0L
 
+    fun reset() {
+        synchronized(stateLock) {
+            lastStartedTrackId = null
+            scrobbledTrackId = null
+            lastPositionMs = 0L
+        }
+    }
+
     fun onTrackStarted(track: Track) {
-        if (lastStartedTrackId == track.id) return
-        lastStartedTrackId = track.id
-        scrobbledTrackId = null
-        lastPositionMs = 0L
-        sendNowPlaying(track)
+        val shouldSend = synchronized(stateLock) {
+            if (lastStartedTrackId == track.id) return@synchronized false
+            lastStartedTrackId = track.id
+            scrobbledTrackId = null
+            lastPositionMs = 0L
+            true
+        }
+        if (shouldSend) sendNowPlaying(track)
     }
 
     fun onProgress(track: Track, positionMs: Long, durationMs: Long) {
         if (durationMs <= 0L) return
-        // Detect REPEAT_MODE_ONE wrap-around back to start after a completed scrobble
-        if (scrobbledTrackId == track.id && lastPositionMs >= MIN_PLAY_MS && positionMs < REPEAT_RESET_MS) {
-            scrobbledTrackId = null
-            sendNowPlaying(track)
+        var shouldSendNowPlaying = false
+        var shouldSubmit = false
+        synchronized(stateLock) {
+            // Detect REPEAT_MODE_ONE wrap-around back to start after a completed scrobble
+            if (scrobbledTrackId == track.id && lastPositionMs >= MIN_PLAY_MS && positionMs < REPEAT_RESET_MS) {
+                scrobbledTrackId = null
+                shouldSendNowPlaying = true
+            }
+            lastPositionMs = positionMs
+            if (scrobbledTrackId != track.id) {
+                val thresholdMs = min(durationMs / 2L, FOUR_MINUTES_MS)
+                if (positionMs >= thresholdMs && positionMs >= MIN_PLAY_MS) {
+                    scrobbledTrackId = track.id
+                    shouldSubmit = true
+                }
+            }
         }
-        lastPositionMs = positionMs
-        if (scrobbledTrackId == track.id) return
-        val thresholdMs = min(durationMs / 2L, FOUR_MINUTES_MS)
-        if (positionMs >= thresholdMs && positionMs >= MIN_PLAY_MS) {
-            scrobbledTrackId = track.id
+        if (shouldSendNowPlaying) sendNowPlaying(track)
+        if (shouldSubmit) {
             val now = System.currentTimeMillis()
             scope.launch {
                 libraryRepository.scrobble(

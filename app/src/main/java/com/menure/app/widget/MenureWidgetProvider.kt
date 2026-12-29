@@ -93,6 +93,14 @@ class MenureWidgetProvider : AppWidgetProvider() {
         @Volatile
         private var loadingCoverArtId: String? = null
 
+        fun clearCoverCache() {
+            coverLoadJob?.cancel()
+            coverLoadJob = null
+            loadingCoverArtId = null
+            lastCoverArtId = null
+            lastCoverBitmap = null
+        }
+
         fun updateWidgets(
             context: Context,
             state: PlaybackState,
