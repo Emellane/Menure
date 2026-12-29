@@ -85,11 +85,12 @@ class MusicPlaybackService : MediaLibraryService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var player: ExoPlayer? = null
     private var mediaLibrarySession: MediaLibrarySession? = null
+    private var bitmapLoader: OkHttpBitmapLoader? = null
     private var currentReplayGainMode: ReplayGainMode = ReplayGainMode.TRACK
     private var prefetchJob: Job? = null
 
     @Volatile
-    private var currentTrackQuery: Pair<String?, String?> = null to null
+    private var currentTrackQuery: ArtworkFallbackQuery? = null
 
     @Volatile
     private var starredTrackIds: Set<String> = emptySet()
@@ -176,19 +177,20 @@ class MusicPlaybackService : MediaLibraryService() {
                 },
         )
 
+        val loader = OkHttpBitmapLoader(
+            okHttpClient = okHttpClient,
+            deezerImageProvider = deezerImageProvider,
+            currentTrackQueryProvider = { currentTrackQuery },
+        )
+        bitmapLoader = loader
+
         mediaLibrarySession = MediaLibrarySession.Builder(
             this,
             initialPlayer,
             LibrarySessionCallback(),
         )
             .setSessionActivity(sessionActivity)
-            .setBitmapLoader(
-                OkHttpBitmapLoader(
-                    okHttpClient = okHttpClient,
-                    deezerImageProvider = deezerImageProvider,
-                    currentTrackQueryProvider = { currentTrackQuery },
-                ),
-            )
+            .setBitmapLoader(loader)
             .setCustomLayout(buildCustomLayout(initialPlayer))
             .build()
 
@@ -306,6 +308,8 @@ class MusicPlaybackService : MediaLibraryService() {
         audioEffectsController.release()
         mediaLibrarySession?.release()
         mediaLibrarySession = null
+        bitmapLoader?.release()
+        bitmapLoader = null
         player?.run {
             removeListener(effectsListener)
             release()
@@ -628,10 +632,19 @@ class MusicPlaybackService : MediaLibraryService() {
 
     private fun updateCurrentTrackQuery(mediaItem: MediaItem?) {
         val meta = mediaItem?.mediaMetadata
-        val query = meta?.albumTitle?.toString()?.takeIf { it.isNotBlank() }
-            ?: meta?.title?.toString()?.takeIf { it.isNotBlank() }
-        val artist = meta?.artist?.toString()?.takeIf { it.isNotBlank() }
-        currentTrackQuery = query to artist
+        val coverArtId = meta?.artworkUri?.getQueryParameter("id")?.takeIf { it.isNotBlank() }
+        if (coverArtId == null) {
+            currentTrackQuery = null
+            return
+        }
+        val query = meta.albumTitle?.toString()?.takeIf { it.isNotBlank() }
+            ?: meta.title?.toString()?.takeIf { it.isNotBlank() }
+        val artist = meta.artist?.toString()?.takeIf { it.isNotBlank() }
+        currentTrackQuery = ArtworkFallbackQuery(
+            coverArtId = coverArtId,
+            albumOrTitle = query,
+            artist = artist,
+        )
     }
 
     private fun buildCustomLayout(activePlayer: Player): ImmutableList<CommandButton> {
